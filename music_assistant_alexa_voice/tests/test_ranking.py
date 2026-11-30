@@ -164,7 +164,9 @@ def test_popular_song_beats_uncorroborated_artist():
     # Live search for "duality", 2026-11-30.
     song = item("Duality", "spotify://track/duality", "Slipknot")
     song["metadata"] = {"popularity": 74}
-    result = {"artists": [item("Duality", "spotify://artist/duality")], "tracks": [song]}
+    result = {"artists": [item("Duality", "spotify://artist/duality"),
+                          item("DUALITY", "spotify://artist/duality-caps")],
+              "tracks": [song]}
     assert pick(result, "duality")[0] == "spotify://track/duality"
 
 
