@@ -189,3 +189,37 @@ def test_band_beats_its_self_titled_album():
                    item("Slipknot", "spotify://album/st-10th", "Slipknot")],
     }
     assert pick(result, "slipknot")[0] == "spotify://artist/slipknot"
+
+
+
+def test_short_names_are_not_partial_matches():
+    from app.ma_client import _match_level
+    assert _match_level(item("Me", "x"), "stand by me", None) == 0
+    assert _match_level(item("Stand", "x"), "stand by me", None) == 1
+    assert _match_level(item("Stand by Me Forever", "x"), "stand by me", None) == 1
+
+
+def test_duplicate_copies_of_one_item_count_once():
+    # The same Glass Animals album returned twice (library + catalogue copy share a provider
+    # ID) must not corroborate itself; Black Box's two different albums do corroborate.
+    ga = {"name": "Dreamland", "uri": "spotify://album/ga", "provider": "spotify",
+          "item_id": "ga", "artists": [{"name": "Glass Animals"}]}
+    ga_copy = {"name": "Dreamland", "uri": "library://album/1", "provider": "library",
+               "artists": [{"name": "Glass Animals"}],
+               "provider_mappings": [{"provider_domain": "spotify", "item_id": "ga"}]}
+    result = {"albums": [ga, ga_copy,
+                         item("Dreamland", "spotify://album/bb1", "Black Box"),
+                         item("Dreamland", "spotify://album/bb2", "Black Box")]}
+    # Library bonus aside (the copy is in the library), compare the catalogue items only:
+    uri = pick({"albums": [ga, dict(ga_copy, provider="spotify", uri="spotify://album/ga")]
+                + result["albums"][2:]}, "dreamland")[0]
+    assert uri == "spotify://album/bb1"
+
+
+def test_different_versions_still_corroborate():
+    result = {
+        "albums": [item("Heat Waves", "spotify://album/dr", "Daniel Robinson")],
+        "tracks": [dict(item("Heat Waves", "spotify://track/ga1", "Glass Animals"), item_id="ga1"),
+                   dict(item("Heat Waves", "spotify://track/ga2", "Glass Animals"), item_id="ga2")],
+    }
+    assert pick(result, "heat waves")[0] == "spotify://track/ga1"

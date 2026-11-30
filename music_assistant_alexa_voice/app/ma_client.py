@@ -5,6 +5,8 @@ from __future__ import annotations
 import logging
 import random
 import re
+import threading
+import time
 import uuid
 from difflib import SequenceMatcher
 from typing import Any
@@ -45,6 +47,12 @@ FUZZY_RATIO = 0.85
 LIBRARY_BONUS = 1.0
 # Spotify popularity (0-100, tracks only) above which a song counts as corroborated.
 POPULAR_TRACK = 50
+# A name shorter than this never counts as a partial match ("I" or "Me" is inside most queries).
+MIN_PARTIAL_NAME = 4
+# Starting playback on an Echo or a group can take well over the default timeout.
+PLAY_MEDIA_TIMEOUT = 90.0
+# How long the player list is reused within one request and its background playback.
+PLAYERS_CACHE_SECONDS = 5.0
 
 
 def normalize(text: str) -> str:
@@ -83,7 +91,7 @@ def _match_level(item: dict[str, Any], wanted: str, by_artist: str | None) -> fl
         level = 2.0
     elif SequenceMatcher(None, name, wanted).ratio() >= FUZZY_RATIO:
         level = 1.5
-    elif wanted in name or name in wanted:
+    elif wanted in name or (len(name) >= MIN_PARTIAL_NAME and name in wanted):
         return 1
     else:
         return 0
@@ -105,6 +113,18 @@ def _credited_artists(item: dict[str, Any], mtype: str) -> set[str]:
     return set(_artist_names(item))
 
 
+def _identity(item: dict[str, Any]) -> set[str]:
+    """IDs that identify an item across the library and providers (uri plus provider IDs)."""
+    ids = {str(item["uri"])} if item.get("uri") else set()
+    if item.get("provider") != "library" and item.get("item_id"):
+        ids.add(f"{item.get('provider')}:{item['item_id']}")
+    for mapping in item.get("provider_mappings") or []:
+        if isinstance(mapping, dict) and mapping.get("item_id"):
+            domain = mapping.get("provider_domain") or mapping.get("provider_instance") or ""
+            ids.add(f"{domain}:{mapping['item_id']}")
+    return ids
+
+
 def merge_results(*results: dict[str, Any]) -> dict[str, Any]:
     """Concatenate search results per media type, keeping the order given."""
     merged: dict[str, Any] = {}
@@ -120,11 +140,15 @@ class MusicAssistantClient:
         self._api_url = f"{base_url.rstrip('/')}/api"
         self._token = token
         self._client = httpx.Client(timeout=timeout)
+        self._players: tuple[float, list[dict[str, Any]]] | None = None
+        self._players_lock = threading.Lock()
 
     def close(self) -> None:
         self._client.close()
 
-    def command(self, name: str, args: dict[str, Any] | None = None) -> Any:
+    def command(
+        self, name: str, args: dict[str, Any] | None = None, *, timeout: float | None = None
+    ) -> Any:
         payload = {
             "message_id": str(uuid.uuid4()),
             "command": name,
@@ -137,7 +161,12 @@ class MusicAssistantClient:
                 "Authorization": f"Bearer {self._token}",
                 "Content-Type": "application/json",
             },
+            **({"timeout": timeout} if timeout is not None else {}),
         )
+        if response.status_code in (401, 403):
+            raise MusicAssistantError(
+                f"Music Assistant refused the request (HTTP {response.status_code}); check MA_TOKEN"
+            )
         response.raise_for_status()
         body = response.json()
         # MA 2.x HTTP may return a bare result (list/dict) or a wrapped
@@ -155,8 +184,15 @@ class MusicAssistantClient:
         return body
 
     def list_players(self) -> list[dict[str, Any]]:
-        result = self.command("players/all")
-        return result or []
+        """All players, reused for a few seconds (one request looks them up several times)."""
+        now = time.monotonic()
+        with self._players_lock:
+            if self._players and self._players[0] > now:
+                return self._players[1]
+        result = self.command("players/all") or []
+        with self._players_lock:
+            self._players = (time.monotonic() + PLAYERS_CACHE_SECONDS, result)
+        return result
 
     def search(
         self,
@@ -211,7 +247,9 @@ class MusicAssistantClient:
         albums = [i for i in items if isinstance(i, dict) and i.get("uri")]
         if not albums:
             try:
-                library = self.command("music/albums/library_items", {"limit": 200}) or []
+                library = self.command(
+                    "music/albums/library_items", {"limit": 50, "order_by": "random"}
+                ) or []
             except Exception as exc:
                 logger.warning("Library albums failed: %s", exc)
                 library = []
@@ -235,7 +273,7 @@ class MusicAssistantClient:
         if radio_mode:
             # Deprecated in MA 2.10 (translated to a radio playlist) but still accepted.
             args["radio_mode"] = True
-        self.command("player_queues/play_media", args)
+        self.command("player_queues/play_media", args, timeout=PLAY_MEDIA_TIMEOUT)
 
     def pause(self, queue_id: str) -> None:
         self.command("player_queues/pause", {"queue_id": queue_id})
@@ -331,21 +369,36 @@ class MusicAssistantClient:
                 score = level + (LIBRARY_BONUS if level >= 1.5 and in_library(item) else 0)
                 candidates.append((item, mtype, index, level, score))
 
+        if artist:
+            # With "by <artist>" only items by that artist may win; otherwise a same-named
+            # library item by someone else could outscore the one asked for.
+            candidates = [c for c in candidates if c[3] >= 2.5]
+            if not candidates:
+                raise NoArtistMatch(f"nothing named {query!r} by {by_artist!r}")
+
         # Corroboration: among name matches, an item whose artist also has other matches is
         # most likely the one meant ("heat waves": three Glass Animals tracks beat one album
         # by someone else; "dreamland": Glass Animals' album beats an artist called Dreamland).
-        named = [(c[0], c[1]) for c in candidates if c[3] >= 1.5]
-        credits = [_credited_artists(item, mtype) for item, mtype in named]
+        # Only albums and tracks give support. Two artists with the same name are different
+        # acts ("Duality" and "DUALITY"), and an artist item backing its own self-titled album
+        # would make "play slipknot" play the album instead of the band. The library copy and
+        # the catalogue copy of one item share a provider ID and count once; different
+        # versions of a song (three Glass Animals "Heat Waves") still count separately.
+        supporters: list[tuple[set[str], frozenset[str]]] = []
+        for item, mtype, _, level, _ in candidates:
+            if level < 1.5 or mtype == "artist":
+                continue
+            ids = _identity(item)
+            if any(ids & seen for seen, _ in supporters):
+                continue
+            supporters.append((ids, frozenset(_credited_artists(item, mtype))))
 
         def support(item: dict[str, Any], mtype: str) -> int:
             mine = _credited_artists(item, mtype)
             if not mine:
                 return 0
-            # Only albums and tracks give support. Two artists with the same name are different
-            # acts ("Duality" and "DUALITY"), and an artist item backing its own self-titled
-            # album would make "play slipknot" play the album instead of the band.
-            return sum(1 for (other, other_type), theirs in zip(named, credits)
-                       if other is not item and other_type != "artist" and mine & theirs)
+            own = _identity(item)
+            return sum(1 for ids, credits in supporters if not (ids & own) and mine & credits)
 
         best: tuple[tuple[float, int, int, int], dict[str, Any], str, float] | None = None
         for item, mtype, index, level, score in candidates:
@@ -360,8 +413,6 @@ class MusicAssistantClient:
             if best is None or key < best[0]:
                 best = (key, item, mtype, level)
 
-        if artist and (best is None or best[3] < 2.5):
-            raise NoArtistMatch(f"nothing named {query!r} by {by_artist!r}")
         if best is None:
             raise MusicAssistantError("No playable results found for that request")
         _, item, mtype, _ = best
