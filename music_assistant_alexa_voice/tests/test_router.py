@@ -16,8 +16,10 @@ PLAYERS = [
 
 
 class FakeMA(MusicAssistantClient):
-    def __init__(self, results):
+    def __init__(self, results, library=None):
         self.results = results
+        self.library = library or {}
+        self.library_queries: list[str] = []
         self.searches: list[tuple[str, list[str] | None]] = []
         self.played: list[tuple[str, str, bool]] = []
 
@@ -27,6 +29,10 @@ class FakeMA(MusicAssistantClient):
     def search(self, query, limit=5, media_types=None):
         self.searches.append((query, media_types))
         return self.results.get(query, {})
+
+    def library_search(self, query, media_types=None, limit=50):
+        self.library_queries.append(query)
+        return self.library.get(query, {})
 
     def play_media(self, queue_id, media, *, radio_mode=False):
         self.played.append((queue_id, media, radio_mode))
@@ -65,8 +71,18 @@ RESULTS = {
 }
 
 
+LIBRARY = {
+    "slipknot John": {"playlists": [{"name": "Slipknot Jon", "uri": "library://playlist/313",
+                                     "provider": "library"}]},
+}
+RESULTS["slipknot John"] = {"playlists": [
+    {"name": "Slipknot John", "uri": "sp://playlist/stranger", "provider": "spotify"},
+    {"name": "Slipknot Jon", "uri": "sp://playlist/catalogue-copy", "provider": "spotify"},
+]}
+
+
 def make(**kw):
-    ma = FakeMA(RESULTS)
+    ma = FakeMA(RESULTS, LIBRARY)
     return AlexaSkillRouter(settings(**kw), ma, executor=NowExecutor()), ma
 
 
@@ -140,3 +156,11 @@ def test_controls_use_the_mapped_player():
     ma.pause = lambda queue_id: calls.append(queue_id)
     router.handle(request("AMAZON.PauseIntent"))
     assert calls == ["kitchen"]
+
+
+def test_own_library_playlist_beats_a_strangers_exact_match():
+    # Alexa heard "slipknot John"; the playlist in the library is "Slipknot Jon".
+    router, ma = make()
+    router.handle(request("PlayMusicIntent", "slipknot John"))
+    assert ma.library_queries == ["slipknot John"]
+    assert ma.played == [("echo-studio", "library://playlist/313", False)]

@@ -7,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from app.config import Settings
-from app.ma_client import MusicAssistantClient, MusicAssistantError, NoArtistMatch
+from app.ma_client import MusicAssistantClient, MusicAssistantError, NoArtistMatch, merge_results
 from app.skill.alexa import (
     empty_response,
     get_device_id,
@@ -145,6 +145,13 @@ class AlexaSkillRouter:
             logger.info("Alexa device %s is not in DEVICE_MAP; using the default player", device_id)
         return self._settings.default_player_id
 
+    def _search(self, query: str, media_types: list[str] | None) -> dict[str, Any]:
+        """Library first (the user's own items, misheard names allowed), then the catalogue."""
+        return merge_results(
+            self._ma.library_search(query, media_types),
+            self._ma.search(query, media_types=media_types),
+        )
+
     def _is_alexa_player(self, player_id: str) -> bool:
         try:
             player = self._ma.get_player(player_id) or {}
@@ -209,7 +216,7 @@ class AlexaSkillRouter:
                 original, session_attributes, active_player_id, media_type
             )
         try:
-            search_result = self._ma.search(query, media_types=search_types)
+            search_result = self._search(query, search_types)
             uri, label, radio_mode = self._ma.pick_media(
                 search_result,
                 query,
@@ -220,9 +227,7 @@ class AlexaSkillRouter:
         except NoArtistMatch:
             # "stand by me" is a title: search the whole phrase.
             query = f"{query} by {by_artist}"
-            search_result = self._ma.search(
-                query, media_types=[media_type] if media_type else None
-            )
+            search_result = self._search(query, [media_type] if media_type else None)
             uri, label, radio_mode = self._ma.pick_media(
                 search_result,
                 query,

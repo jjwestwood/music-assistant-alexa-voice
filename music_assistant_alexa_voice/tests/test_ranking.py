@@ -2,7 +2,14 @@
 
 import pytest
 
-from app.ma_client import MusicAssistantClient, MusicAssistantError, NoArtistMatch, normalize
+from app.ma_client import (
+    MusicAssistantClient,
+    MusicAssistantError,
+    NoArtistMatch,
+    in_library,
+    merge_results,
+    normalize,
+)
 
 pick = MusicAssistantClient("http://ma.invalid", "token").pick_media
 
@@ -76,3 +83,45 @@ def test_no_results_raises():
 def test_normalize():
     assert normalize("The  Beatles!") == "beatles"
     assert normalize("AC/DC") == "ac dc"
+
+
+def test_near_spelling_counts_as_a_name_match():
+    # Only a catalogue "Slipknot Jon" exists; Alexa heard "john".
+    result = {
+        "tracks": [item("Wait and Bleed", "spotify://track/wab", "Slipknot")],
+        "playlists": [item("Slipknot Jon", "spotify://playlist/jon")],
+    }
+    assert pick(result, "slipknot john")[0] == "spotify://playlist/jon"
+
+
+def test_library_near_match_beats_catalogue_exact_match():
+    result = {"playlists": [
+        {"name": "Slipknot John", "uri": "spotify://playlist/stranger", "provider": "spotify"},
+        {"name": "Slipknot Jon", "uri": "library://playlist/313", "provider": "library"},
+    ]}
+    assert pick(result, "slipknot john")[0] == "library://playlist/313"
+
+
+def test_library_flag_from_provider_mappings():
+    assert in_library({"provider": "library"})
+    assert in_library({"provider": "spotify", "provider_mappings": [{"in_library": True}]})
+    assert not in_library({"provider": "spotify", "provider_mappings": [{"in_library": None}]})
+
+
+def test_library_partial_match_gets_no_bonus():
+    result = {
+        "albums": [item("Heat", "spotify://album/heat", "Someone")],
+        "tracks": [{"name": "Heat Waves Remix Collection", "uri": "library://track/1",
+                    "provider": "library"}],
+    }
+    assert pick(result, "heat")[0] == "spotify://album/heat"
+
+
+def test_by_artist_with_near_title():
+    result = {"tracks": [item("Heat Wave", "spotify://track/heat", "Glass Animals")]}
+    assert pick(result, "heat waves", by_artist="glass animals")[0] == "spotify://track/heat"
+
+
+def test_merge_results_keeps_order():
+    merged = merge_results({"playlists": [1]}, {"playlists": [2], "tracks": [3]}, {})
+    assert merged == {"playlists": [1, 2], "tracks": [3]}

@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import re
 import uuid
+from difflib import SequenceMatcher
 from typing import Any
 
 import httpx
@@ -28,6 +29,17 @@ ALL_MEDIA_TYPES = ["track", "album", "artist", "playlist"]
 _EXACT_ORDER = ("artist", "playlist", "album", "track")
 # Without an exact match keep upstream's original order.
 _LOOSE_ORDER = ("track", "album", "playlist", "artist")
+LIBRARY_ENDPOINTS = {
+    "artist": "music/artists/library_items",
+    "album": "music/albums/library_items",
+    "playlist": "music/playlists/library_items",
+    "track": "music/tracks/library_items",
+}
+# Names this similar count as the same name: Alexa often mishears one letter ("jon" -> "john").
+FUZZY_RATIO = 0.85
+# Something in the user's own library beats a stranger's exact match ("Slipknot Jon" in the
+# library over someone's public "Slipknot John" playlist).
+LIBRARY_BONUS = 1.0
 
 
 def normalize(text: str) -> str:
@@ -45,18 +57,44 @@ def _artist_names(item: dict[str, Any]) -> list[str]:
     return [n for n in names if n]
 
 
-def _match_level(item: dict[str, Any], wanted: str, by_artist: str | None) -> int:
-    """3: name and artist match, 2: exact name, 1: partial name, 0: none."""
+def in_library(item: dict[str, Any]) -> bool:
+    """True for library items and items with a provider mapping marked as in the library."""
+    if item.get("provider") == "library":
+        return True
+    return any(
+        isinstance(m, dict) and m.get("in_library") for m in item.get("provider_mappings") or []
+    )
+
+
+def _match_level(item: dict[str, Any], wanted: str, by_artist: str | None) -> float:
+    """2: exact name, 1.5: near-identical name, 1: partial name, 0: none.
+
+    Plus 1 when by_artist is given and is one of the item's artists (exact or near names only).
+    """
     name = normalize(item.get("name") or "")
     if not name or not wanted:
         return 0
     if name == wanted:
-        if by_artist and by_artist in _artist_names(item):
-            return 3
-        return 2
-    if wanted in name or name in wanted:
+        level = 2.0
+    elif SequenceMatcher(None, name, wanted).ratio() >= FUZZY_RATIO:
+        level = 1.5
+    elif wanted in name or name in wanted:
         return 1
-    return 0
+    else:
+        return 0
+    if by_artist and by_artist in _artist_names(item):
+        level += 1
+    return level
+
+
+def merge_results(*results: dict[str, Any]) -> dict[str, Any]:
+    """Concatenate search results per media type, keeping the order given."""
+    merged: dict[str, Any] = {}
+    for result in results:
+        for key, items in (result or {}).items():
+            if isinstance(items, list):
+                merged.setdefault(key, []).extend(items)
+    return merged
 
 
 class MusicAssistantClient:
@@ -116,6 +154,31 @@ class MusicAssistantClient:
                 "limit": limit,
             },
         ) or {}
+
+    def library_search(
+        self,
+        query: str,
+        media_types: list[str] | None = None,
+        limit: int = 50,
+    ) -> dict[str, Any]:
+        """Search the MA library on the query's longest word; pick_media does the fuzzy match.
+
+        MA's own search does not return library items whose name differs by a letter from what
+        Alexa heard, so the library is fetched with a looser term.
+        """
+        words = [w for w in normalize(query).split() if len(w) >= 3]
+        if not words:
+            return {}
+        term = max(words, key=len)
+        out: dict[str, Any] = {}
+        for mtype in media_types or ALL_MEDIA_TYPES:
+            try:
+                items = self.command(LIBRARY_ENDPOINTS[mtype], {"search": term, "limit": limit})
+            except Exception as exc:  # the catalogue search still runs
+                logger.warning("Library search for %s %r failed: %s", mtype, term, exc)
+                items = []
+            out[RESULT_KEYS[mtype]] = items if isinstance(items, list) else []
+        return out
 
     def get_player(self, player_id: str) -> dict[str, Any] | None:
         for player in self.list_players():
@@ -205,24 +268,25 @@ class MusicAssistantClient:
         artist = normalize(by_artist) if by_artist else None
         types = (media_type,) if media_type else ALL_MEDIA_TYPES
 
-        best: tuple[tuple[int, int, int], dict[str, Any], str] | None = None
+        best: tuple[tuple[float, int, int], dict[str, Any], str, float] | None = None
         for mtype in types:
             items = search_result.get(RESULT_KEYS[mtype]) or []
             for index, item in enumerate(items):
                 if not isinstance(item, dict) or not item.get("uri"):
                     continue
                 level = _match_level(item, wanted, artist)
-                order = _EXACT_ORDER if level >= 2 else _LOOSE_ORDER
-                # Lower sorts first: higher match level, then type order, then MA's own ranking.
-                key = (-level, order.index(mtype), index)
+                score = level + (LIBRARY_BONUS if level >= 1.5 and in_library(item) else 0)
+                order = _EXACT_ORDER if level >= 1.5 else _LOOSE_ORDER
+                # Lower sorts first: higher score, then type order, then the order given.
+                key = (-score, order.index(mtype), index)
                 if best is None or key < best[0]:
-                    best = (key, item, mtype)
+                    best = (key, item, mtype, level)
 
-        if artist and (best is None or best[0][0] != -3):
+        if artist and (best is None or best[3] < 2.5):
             raise NoArtistMatch(f"nothing named {query!r} by {by_artist!r}")
         if best is None:
             raise MusicAssistantError("No playable results found for that request")
-        _, item, mtype = best
+        _, item, mtype, _ = best
         label = item.get("name") or item["uri"]
         if mtype in ("track", "album"):
             artists = [a.get("name") for a in item.get("artists") or [] if isinstance(a, dict)]
