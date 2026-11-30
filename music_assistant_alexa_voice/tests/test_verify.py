@@ -205,3 +205,37 @@ def test_certifi_trust_store_loads():
     from app.verify import _load_trust_store
 
     assert _load_trust_store() is not None
+
+
+def test_cheap_checks_run_before_any_download(pki):
+    fetched = []
+    v = AlexaRequestVerifier(SKILL, fetch_chain=lambda url: fetched.append(url) or pki.chain_pem(),
+                             trust_store=Store([pki.root]), now=lambda: NOW)
+    for body in (_body(app_id="amzn1.ask.skill.other"), _body(timestamp=NOW - timedelta(hours=1))):
+        headers, raw, _ = _request(pki, body)
+        with pytest.raises(VerificationFailed):
+            v.verify(headers, raw, body)
+    assert fetched == []
+
+
+def test_failed_url_is_not_fetched_again(pki):
+    fetched = []
+
+    def broken(url):
+        fetched.append(url)
+        raise OSError("404")
+
+    v = AlexaRequestVerifier(SKILL, fetch_chain=broken, trust_store=Store([pki.root]), now=lambda: NOW)
+    for _ in range(3):
+        with pytest.raises(VerificationFailed):
+            v.verify(*_request(pki))
+    assert len(fetched) == 1
+
+
+def test_valid_chain_is_cached(pki):
+    fetched = []
+    v = AlexaRequestVerifier(SKILL, fetch_chain=lambda url: fetched.append(url) or pki.chain_pem(),
+                             trust_store=Store([pki.root]), now=lambda: NOW)
+    v.verify(*_request(pki))
+    v.verify(*_request(pki))
+    assert len(fetched) == 1

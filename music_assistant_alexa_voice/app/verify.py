@@ -41,6 +41,10 @@ logger = logging.getLogger(__name__)
 ECHO_API_DOMAIN = "echo-api.amazon.com"
 MAX_TIMESTAMP_SKEW_SECONDS = 150
 _CERT_CACHE_SECONDS = 3600
+# A certificate URL that failed is not fetched again for this long, so junk requests with
+# plausible URLs cannot keep the workers busy downloading.
+_FAILED_CERT_CACHE_SECONDS = 60
+_MAX_CACHE_ENTRIES = 64
 
 
 class VerificationFailed(Exception):
@@ -99,6 +103,7 @@ class AlexaRequestVerifier:
         self._trust_store = trust_store
         self._now = now
         self._cache: dict[str, tuple[float, x509.Certificate]] = {}
+        self._failed: dict[str, float] = {}
         self._lock = threading.Lock()
 
     def verify(self, headers: Mapping[str, str], raw_body: bytes, body: dict[str, Any]) -> None:
@@ -108,28 +113,35 @@ class AlexaRequestVerifier:
         if not cert_url or not signature:
             raise VerificationFailed("missing SignatureCertChainUrl or Signature-256 header")
 
+        # Cheap checks first: they need no network, and a request that fails them is rejected
+        # before any certificate is downloaded. The signature check below still covers them,
+        # since the signature is over the whole body.
+        self._check_timestamp(body)
+        self._check_skill_id(body)
         validate_cert_url(cert_url)
         leaf = self._leaf_certificate(cert_url)
         self._check_signature(leaf, signature, raw_body)
-        self._check_timestamp(body)
-        self._check_skill_id(body)
 
     # -- steps -------------------------------------------------------------
 
     def _leaf_certificate(self, url: str) -> x509.Certificate:
+        now = time.monotonic()
         with self._lock:
             cached = self._cache.get(url)
-            if cached and cached[0] > time.monotonic():
+            if cached and cached[0] > now:
                 leaf = cached[1]
                 if leaf.not_valid_after_utc > self._now():
                     return leaf
+            if self._failed.get(url, 0) > now:
+                raise VerificationFailed("certificate chain recently failed; not fetched again")
 
         try:
             certs = x509.load_pem_x509_certificates(self._fetch_chain(url))
+            if not certs:
+                raise ValueError("certificate chain is empty")
         except Exception as exc:  # network or parse error
+            self._remember_failure(url)
             raise VerificationFailed(f"could not load certificate chain: {exc}") from exc
-        if not certs:
-            raise VerificationFailed("certificate chain is empty")
 
         leaf, intermediates = certs[0], certs[1:]
         if self._trust_store is None:
@@ -143,11 +155,23 @@ class AlexaRequestVerifier:
         try:
             verifier.verify(leaf, intermediates)
         except VerificationError as exc:
+            self._remember_failure(url)
             raise VerificationFailed(f"certificate chain rejected: {exc}") from exc
 
         with self._lock:
+            if len(self._cache) >= _MAX_CACHE_ENTRIES:
+                self._cache.clear()
             self._cache[url] = (time.monotonic() + _CERT_CACHE_SECONDS, leaf)
         return leaf
+
+    def _remember_failure(self, url: str) -> None:
+        with self._lock:
+            if len(self._failed) >= _MAX_CACHE_ENTRIES:
+                now = time.monotonic()
+                self._failed = {u: t for u, t in self._failed.items() if t > now}
+                if len(self._failed) >= _MAX_CACHE_ENTRIES:
+                    self._failed.clear()
+            self._failed[url] = time.monotonic() + _FAILED_CERT_CACHE_SECONDS
 
     @staticmethod
     def _check_signature(leaf: x509.Certificate, signature_b64: str, raw_body: bytes) -> None:
