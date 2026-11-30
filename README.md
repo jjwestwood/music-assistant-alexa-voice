@@ -128,9 +128,12 @@ docker-compose.yml                 Standalone Docker option
 
 ## Search ranking
 
-An exact name match wins, and is taken as the broadest thing with that name: artist, then playlist, then album,
-then track ("play glass animals" plays the artist, "play classic rock" the playlist). Without an exact match
-the order is track, album, playlist, artist.
+An exact name match wins, and is taken as the broadest thing with that name: artist, then album, then track,
+then playlist ("play glass animals" plays the artist, "play heat waves" the song rather than a stranger's
+playlist of that name). Names that differ by a misheard letter ("jon"/"john") count as a near match. Items in
+your Music Assistant library get a bonus, so your own "Slipknot Jon" playlist beats someone else's exact
+"Slipknot John"; the library is searched on the longest word of the request. Without a name match the order is
+track, album, playlist, artist. Say "play the playlist X" to search playlists only.
 
 ## Playing on an Echo
 

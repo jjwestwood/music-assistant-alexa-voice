@@ -24,9 +24,11 @@ class NoArtistMatch(MusicAssistantError):
 # MA search result keys, and the media type each holds.
 RESULT_KEYS = {"artist": "artists", "album": "albums", "playlist": "playlists", "track": "tracks"}
 ALL_MEDIA_TYPES = ["track", "album", "artist", "playlist"]
-# An exact name match is most likely meant as the broadest thing with that name:
-# "play glass animals" means the artist, "play classic rock" the playlist.
-_EXACT_ORDER = ("artist", "playlist", "album", "track")
+# An exact name match is most likely meant as the broadest thing with that name: "play glass
+# animals" means the artist. Catalogue playlists come last: most are strangers' collections, and
+# "play heat waves" means the song, not someone's playlist of that name. The user's own playlists
+# still win through LIBRARY_BONUS, and "play the playlist X" searches playlists only.
+_EXACT_ORDER = ("artist", "album", "track", "playlist")
 # Without an exact match keep upstream's original order.
 _LOOSE_ORDER = ("track", "album", "playlist", "artist")
 LIBRARY_ENDPOINTS = {

@@ -38,12 +38,20 @@ def test_exact_track_name():
     assert pick(GLASS, "heat waves") == ("spotify://track/heat", "Heat Waves by Glass Animals", False)
 
 
-def test_playlist_beats_track_with_same_name():  # upstream issue #4
+def test_own_playlist_beats_track_with_same_name():  # upstream issue #4
     result = {
         "tracks": [item("Classic Rock", "spotify://track/cr", "Band")],
-        "playlists": [item("Classic Rock", "spotify://playlist/cr")],
+        "playlists": [{"name": "Classic Rock", "uri": "library://playlist/7", "provider": "library"}],
     }
-    assert pick(result, "classic rock")[0] == "spotify://playlist/cr"
+    assert pick(result, "classic rock")[0] == "library://playlist/7"
+
+
+def test_strangers_playlist_does_not_beat_the_song():
+    result = {
+        "tracks": [item("Heat Waves", "spotify://track/heat", "Glass Animals")],
+        "playlists": [item("Heat Waves", "spotify://playlist/someone")],
+    }
+    assert pick(result, "heat waves")[0] == "spotify://track/heat"
 
 
 def test_typed_request_only_considers_that_type():
