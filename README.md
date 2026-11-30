@@ -81,6 +81,8 @@ Edit `.env`:
 issued for `echo-api.amazon.com`, the `Signature-256` must match the body, and the timestamp must be within
 150 seconds. With `SKILL_ID` set, the request must also be for your skill. Anything else gets HTTP 400.
 This matters when the endpoint is reachable from the internet: without it anyone could control your players.
+The skill ID and timestamp are checked before any certificate is downloaded, and a certificate URL that failed is
+not fetched again for a minute, so junk requests cannot keep the workers busy.
 
 ## Alternative: self-hosted HTTPS
 
@@ -109,7 +111,7 @@ https://alexa-voice.example.com/alexa
 | play the song {query} | tracks only |
 | play {title} by {artist} | that artist's track or album, else the whole phrase |
 | play something / anything / some music / surprise me | a random album from your library (Music Assistant's "Random albums" row) |
-| play {query} in {room} | resolves player → play (if {room} is not a player, the whole phrase is searched) |
+| play {query} in {room} | resolves player → play. The last "in"/"on" is tried first ("love in the dark in the kitchen"); if no split names a player, the whole phrase is searched |
 | pause | `player_queues/pause` |
 | resume | `player_queues/play` |
 | stop / cancel | `player_queues/stop` |
@@ -142,7 +144,9 @@ When the target player belongs to Music Assistant's `alexa` provider, the skill 
 without speech, then starts playback in the background: Music Assistant then sends that Echo its own
 "ask music assistant to play audio" command (via the
 [Alexa skill prototype](https://github.com/alams154/music-assistant-alexa-skill-prototype)), which must not be
-talked over. Give this skill a different invocation name from that one.
+talked over. Give this skill a different invocation name from that one: the en-GB model in this fork is named
+`jarvis`; change `invocationName` before importing it for your own skill. Pause, stop, resume, next and previous
+are answered without speech on such players too, since Music Assistant relays them to the Echo by voice.
 
 ## Notes
 
