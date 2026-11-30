@@ -42,6 +42,8 @@ FUZZY_RATIO = 0.85
 # Something in the user's own library beats a stranger's exact match ("Slipknot Jon" in the
 # library over someone's public "Slipknot John" playlist).
 LIBRARY_BONUS = 1.0
+# Spotify popularity (0-100, tracks only) above which a song counts as corroborated.
+POPULAR_TRACK = 50
 
 
 def normalize(text: str) -> str:
@@ -87,6 +89,11 @@ def _match_level(item: dict[str, Any], wanted: str, by_artist: str | None) -> fl
     if by_artist and by_artist in _artist_names(item):
         level += 1
     return level
+
+
+def _popularity(item: dict[str, Any]) -> int:
+    value = (item.get("metadata") or {}).get("popularity")
+    return value if isinstance(value, int) else 0
 
 
 def _credited_artists(item: dict[str, Any], mtype: str) -> set[str]:
@@ -305,6 +312,10 @@ class MusicAssistantClient:
         for item, mtype, index, level, score in candidates:
             order = _EXACT_ORDER if level >= 1.5 else _LOOSE_ORDER
             backing = support(item, mtype) if level >= 1.5 else 0
+            if level >= 1.5 and mtype == "track" and _popularity(item) >= POPULAR_TRACK:
+                # Only tracks carry popularity: a well-known song counts as one corroboration
+                # ("duality" is Slipknot's song, not an obscure artist called Duality).
+                backing = max(backing, 1)
             # Lower sorts first: score, corroboration, type order, then the order given.
             key = (-score, -backing, order.index(mtype), index)
             if best is None or key < best[0]:

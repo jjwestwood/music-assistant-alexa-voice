@@ -158,3 +158,22 @@ def test_corroborated_album_beats_lone_artist_with_same_name():
                    item("Dreamland", "spotify://track/fox", "Fox Stevenson")],
     }
     assert pick(result, "dreamland")[0] == "spotify://album/ga1"
+
+
+def test_popular_song_beats_uncorroborated_artist():
+    # Live search for "duality", 2026-11-30.
+    song = item("Duality", "spotify://track/duality", "Slipknot")
+    song["metadata"] = {"popularity": 74}
+    result = {"artists": [item("Duality", "spotify://artist/duality")], "tracks": [song]}
+    assert pick(result, "duality")[0] == "spotify://track/duality"
+
+
+def test_popularity_does_not_override_corroboration():
+    song = item("Dreamland", "spotify://track/ga", "Glass Animals")
+    song["metadata"] = {"popularity": 55}
+    result = {
+        "albums": [item("Dreamland", "spotify://album/ga1", "Glass Animals"),
+                   item("Dreamland", "spotify://album/ga2", "Glass Animals")],
+        "tracks": [song],
+    }
+    assert pick(result, "dreamland")[0] == "spotify://album/ga1"
