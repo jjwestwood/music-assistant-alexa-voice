@@ -133,3 +133,28 @@ def test_by_artist_with_near_title():
 def test_merge_results_keeps_order():
     merged = merge_results({"playlists": [1]}, {"playlists": [2], "tracks": [3]}, {})
     assert merged == {"playlists": [1, 2], "tracks": [3]}
+
+
+def test_corroborated_song_beats_lone_album_with_same_name():
+    # Live search for "heat waves", 2026-11-30.
+    result = {
+        "albums": [item("Heat Waves", "spotify://album/dr", "Daniel Robinson")],
+        "tracks": [item("Heat Waves", "spotify://track/ga1", "Glass Animals"),
+                   item("Heat Waves", "spotify://track/ga2", "Glass Animals"),
+                   item("Heat Waves", "spotify://track/ga3", "Glass Animals")],
+        "playlists": [item("Heat Waves", "spotify://playlist/someone")],
+    }
+    assert pick(result, "heat waves")[0] == "spotify://track/ga1"
+
+
+def test_corroborated_album_beats_lone_artist_with_same_name():
+    # Live search for "dreamland", 2026-11-30.
+    result = {
+        "artists": [item("Dreamland", "spotify://artist/dreamland")],
+        "albums": [item("Dreamland", "spotify://album/ga1", "Glass Animals"),
+                   item("Dreamland", "spotify://album/ga2", "Glass Animals"),
+                   item("Dreamland", "spotify://album/bb", "Black Box")],
+        "tracks": [item("Dreamland", "spotify://track/ga", "Glass Animals"),
+                   item("Dreamland", "spotify://track/fox", "Fox Stevenson")],
+    }
+    assert pick(result, "dreamland")[0] == "spotify://album/ga1"

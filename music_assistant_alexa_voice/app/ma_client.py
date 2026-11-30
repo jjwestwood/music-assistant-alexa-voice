@@ -89,6 +89,14 @@ def _match_level(item: dict[str, Any], wanted: str, by_artist: str | None) -> fl
     return level
 
 
+def _credited_artists(item: dict[str, Any], mtype: str) -> set[str]:
+    """The artist an item is by; for an artist item, the artist itself."""
+    if mtype == "artist":
+        name = normalize(item.get("name") or "")
+        return {name} if name else set()
+    return set(_artist_names(item))
+
+
 def merge_results(*results: dict[str, Any]) -> dict[str, Any]:
     """Concatenate search results per media type, keeping the order given."""
     merged: dict[str, Any] = {}
@@ -270,7 +278,7 @@ class MusicAssistantClient:
         artist = normalize(by_artist) if by_artist else None
         types = (media_type,) if media_type else ALL_MEDIA_TYPES
 
-        best: tuple[tuple[float, int, int], dict[str, Any], str, float] | None = None
+        candidates: list[tuple[dict[str, Any], str, int, float, float]] = []
         for mtype in types:
             items = search_result.get(RESULT_KEYS[mtype]) or []
             for index, item in enumerate(items):
@@ -278,11 +286,29 @@ class MusicAssistantClient:
                     continue
                 level = _match_level(item, wanted, artist)
                 score = level + (LIBRARY_BONUS if level >= 1.5 and in_library(item) else 0)
-                order = _EXACT_ORDER if level >= 1.5 else _LOOSE_ORDER
-                # Lower sorts first: higher score, then type order, then the order given.
-                key = (-score, order.index(mtype), index)
-                if best is None or key < best[0]:
-                    best = (key, item, mtype, level)
+                candidates.append((item, mtype, index, level, score))
+
+        # Corroboration: among name matches, an item whose artist also has other matches is
+        # most likely the one meant ("heat waves": three Glass Animals tracks beat one album
+        # by someone else; "dreamland": Glass Animals' album beats an artist called Dreamland).
+        named = [(c[0], c[1]) for c in candidates if c[3] >= 1.5]
+        credits = [_credited_artists(item, mtype) for item, mtype in named]
+
+        def support(item: dict[str, Any], mtype: str) -> int:
+            mine = _credited_artists(item, mtype)
+            if not mine:
+                return 0
+            return sum(1 for (other, _), theirs in zip(named, credits)
+                       if other is not item and mine & theirs)
+
+        best: tuple[tuple[float, int, int, int], dict[str, Any], str, float] | None = None
+        for item, mtype, index, level, score in candidates:
+            order = _EXACT_ORDER if level >= 1.5 else _LOOSE_ORDER
+            backing = support(item, mtype) if level >= 1.5 else 0
+            # Lower sorts first: score, corroboration, type order, then the order given.
+            key = (-score, -backing, order.index(mtype), index)
+            if best is None or key < best[0]:
+                best = (key, item, mtype, level)
 
         if artist and (best is None or best[3] < 2.5):
             raise NoArtistMatch(f"nothing named {query!r} by {by_artist!r}")
