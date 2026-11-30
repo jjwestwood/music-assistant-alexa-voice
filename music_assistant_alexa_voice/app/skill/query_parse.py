@@ -6,32 +6,16 @@ import re
 
 # AMAZON.SearchQuery cannot share an utterance with other slots, so room names
 # may appear inside the query text, e.g. "jazz in the kitchen".
-_ROOM_SUFFIX_PATTERNS = (
-    re.compile(r"^(.+?)\s+in\s+the\s+(.+)$", re.IGNORECASE),
-    re.compile(r"^(.+?)\s+in\s+(.+)$", re.IGNORECASE),
-    re.compile(r"^(.+?)\s+on\s+(.+)$", re.IGNORECASE),
-)
 
 
 def split_query_and_room(query: str) -> tuple[str, str | None]:
-    """Return (search_query, room) when the query ends with a room phrase."""
-    text = query.strip()
-    if not text:
-        return "", None
-
-    for pattern in _ROOM_SUFFIX_PATTERNS:
-        match = pattern.match(text)
-        if not match:
-            continue
-        search_query = match.group(1).strip()
-        room = match.group(2).strip()
-        if search_query and room:
-            return search_query, room
-
-    return text, None
+    """The most likely (search_query, room): the split at the last "in"/"on"."""
+    splits = room_splits(query)
+    return splits[0] if splits else (query.strip(), None)
 
 
-_BY_ARTIST_PATTERN = re.compile(r"^(.+?)\s+by\s+(.+)$", re.IGNORECASE)
+# Greedy title: split at the last "by" ("stand by me by ben e king").
+_BY_ARTIST_PATTERN = re.compile(r"^(.+)\s+by\s+(.+)$", re.IGNORECASE)
 
 
 def split_by_artist(query: str) -> tuple[str, str | None]:
@@ -44,3 +28,22 @@ def split_by_artist(query: str) -> tuple[str, str | None]:
     if not title or not artist:
         return text, None
     return title, artist
+
+
+_ROOM_SEPARATOR = re.compile(r"\s+(?:in|on)\s+(?:the\s+)?", re.IGNORECASE)
+
+
+def room_splits(query: str) -> list[tuple[str, str]]:
+    """Every (search_query, room) split, last "in"/"on" first.
+
+    "love in the dark in the kitchen" -> [("love in the dark", "kitchen"), ("love", "dark in the
+    kitchen")]. The caller uses the first split whose room is a real player, so a title that
+    contains "in" or "on" keeps its words.
+    """
+    text = query.strip()
+    splits = []
+    for match in reversed(list(_ROOM_SEPARATOR.finditer(text))):
+        head, room = text[: match.start()].strip(), text[match.end():].strip()
+        if head and room:
+            splits.append((head, room))
+    return splits

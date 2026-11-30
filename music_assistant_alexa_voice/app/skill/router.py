@@ -23,7 +23,7 @@ from app.skill.alexa import (
     speech_response,
     with_session_attributes,
 )
-from app.skill.query_parse import split_by_artist, split_query_and_room
+from app.skill.query_parse import room_splits, split_by_artist
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +33,16 @@ TYPED_PLAY_INTENTS = {
     "PlayAlbumIntent": "album",
     "PlayPlaylistIntent": "playlist",
     "PlaySongIntent": "track",
+}
+
+# Playback controls: intent -> (MA client method, confirmation for non-Alexa players).
+CONTROL_INTENTS = {
+    "AMAZON.PauseIntent": ("pause", "Paused."),
+    "AMAZON.ResumeIntent": ("play", "Resuming playback."),
+    "AMAZON.StopIntent": ("stop", "Stopped."),
+    "AMAZON.CancelIntent": ("stop", "Stopped."),
+    "NextTrackIntent": ("next_track", "Skipping to the next track."),
+    "PreviousTrackIntent": ("previous_track", "Going back to the previous track."),
 }
 
 # Requests that name nothing in particular play a random album from the library.
@@ -67,27 +77,30 @@ class AlexaSkillRouter:
         request_type = request.get("type")
         session_attributes = get_session_attributes(body)
         default_player_id = self._default_player_for(body)
-
-        if request_type == "LaunchRequest":
-            player_id, player_name = self._ma.resolve_player(
-                None,
-                default_player_id=default_player_id,
-                aliases=self._settings.player_aliases,
-            )
-            session_attributes["active_player_id"] = player_id
-            return with_session_attributes(
-                speech_response(
-                    f"Music Assistant is ready. Ask me to play something on {player_name}.",
-                    end_session=False,
-                ),
-                session_attributes,
-            )
+        intent_name = get_intent_name(body)
 
         if request_type == "SessionEndedRequest":
             return empty_response()
-
-        intent_name = get_intent_name(body)
         self._log_request(body, request_type, intent_name, default_player_id)
+
+        try:
+            if request_type == "LaunchRequest":
+                player_id, player_name = self._ma.resolve_player(
+                    None,
+                    default_player_id=default_player_id,
+                    aliases=self._settings.player_aliases,
+                )
+                session_attributes["active_player_id"] = player_id
+                return with_session_attributes(
+                    speech_response(
+                        f"Ready. Ask me to play something on {player_name}.", end_session=False
+                    ),
+                    session_attributes,
+                )
+        except Exception:
+            logger.exception("Launch request failed")
+            return speech_response("Sorry, I couldn't reach Music Assistant.")
+
         if not intent_name:
             return speech_response("Sorry, I didn't understand that.")
 
@@ -102,30 +115,13 @@ class AlexaSkillRouter:
                 )
             if intent_name == "PlayInRoomIntent":
                 return self._play_in_room(body, session_attributes, active_player_id)
-            if intent_name == "AMAZON.PauseIntent":
-                self._ma.pause(active_player_id)
-                return with_session_attributes(speech_response("Paused."), session_attributes)
-            if intent_name == "AMAZON.ResumeIntent":
-                self._ma.play(active_player_id)
-                return with_session_attributes(
-                    speech_response("Resuming playback."),
-                    session_attributes,
-                )
-            if intent_name in {"AMAZON.StopIntent", "AMAZON.CancelIntent"}:
-                self._ma.stop(active_player_id)
-                return with_session_attributes(speech_response("Stopped."), session_attributes)
-            if intent_name == "NextTrackIntent":
-                self._ma.next_track(active_player_id)
-                return with_session_attributes(
-                    speech_response("Skipping to the next track."),
-                    session_attributes,
-                )
-            if intent_name == "PreviousTrackIntent":
-                self._ma.previous_track(active_player_id)
-                return with_session_attributes(
-                    speech_response("Going back to the previous track."),
-                    session_attributes,
-                )
+            if intent_name in CONTROL_INTENTS:
+                command, spoken = CONTROL_INTENTS[intent_name]
+                getattr(self._ma, command)(active_player_id)
+                if self._is_alexa_player(active_player_id):
+                    # MA relays the command to the Echo by voice; do not talk over it.
+                    return with_session_attributes(empty_response(), session_attributes)
+                return with_session_attributes(speech_response(spoken), session_attributes)
             if intent_name == "AMAZON.HelpIntent":
                 return speech_response(
                     "You can say play Fleetwood Mac, play the album Rumours, play the playlist "
@@ -205,8 +201,6 @@ class AlexaSkillRouter:
         session_attributes: dict[str, Any],
         active_player_id: str,
         media_type: str | None,
-        *,
-        parse_room: bool = True,
     ) -> dict[str, Any]:
         query = get_slot_value(body, "Query")
         room = get_slot_value(body, "Room")
@@ -216,14 +210,38 @@ class AlexaSkillRouter:
                 session_attributes,
             )
 
-        room_from_query = False
-        if not room and parse_room:
-            split_query, split_room = split_query_and_room(query)
-            if split_room:
-                query, room, room_from_query = split_query, split_room, True
+        player_id = player_name = None
+        if room:
+            player_id, player_name = self._ma.resolve_player(
+                room,
+                default_player_id=active_player_id,
+                aliases=self._settings.player_aliases,
+            )
+        else:
+            # "love in the dark in the kitchen": try the last "in"/"on" first and use the first
+            # split whose room is a real player; otherwise the whole phrase is the query.
+            for head, candidate in room_splits(query):
+                try:
+                    player_id, player_name = self._ma.resolve_player(
+                        candidate,
+                        default_player_id=active_player_id,
+                        aliases=self._settings.player_aliases,
+                    )
+                except MusicAssistantError:
+                    logger.info("Room %r matches no player", candidate)
+                    continue
+                query, room = head, candidate
+                break
+        if player_id is None:
+            player_id, player_name = self._ma.resolve_player(
+                None,
+                default_player_id=active_player_id,
+                aliases=self._settings.player_aliases,
+            )
 
+        # Checked after the room, so "something in the way" (a song) is searched, not vague.
         if media_type is None and normalize(query) in VAGUE_QUERIES:
-            return self._play_random_album(room, session_attributes, active_player_id)
+            return self._play_random_album(player_id, player_name, room, session_attributes)
 
         by_artist = None
         search_types = [media_type] if media_type else None
@@ -233,22 +251,6 @@ class AlexaSkillRouter:
                 query = title
                 search_types = [media_type] if media_type else ["track", "album"]
 
-        try:
-            player_id, player_name = self._ma.resolve_player(
-                room,
-                default_player_id=active_player_id,
-                aliases=self._settings.player_aliases,
-            )
-        except MusicAssistantError:
-            if not room_from_query:
-                logger.info("Room %r matches no player", room)
-                raise
-            logger.info("Room %r matches no player; searching the whole phrase", room)
-            # "love in the dark" is a title, not a room: search the whole phrase instead.
-            original = get_slot_value(body, "Query") or ""
-            return self._play_music_without_room(
-                original, session_attributes, active_player_id, media_type
-            )
         if room:
             logger.info("Room %r -> %s", room, player_id)
         try:
@@ -285,15 +287,11 @@ class AlexaSkillRouter:
 
     def _play_random_album(
         self,
+        player_id: str,
+        player_name: str,
         room: str | None,
         session_attributes: dict[str, Any],
-        active_player_id: str,
     ) -> dict[str, Any]:
-        player_id, player_name = self._ma.resolve_player(
-            room,
-            default_player_id=active_player_id,
-            aliases=self._settings.player_aliases,
-        )
         album = self._ma.random_album()
         if album is None:
             raise MusicAssistantError("There are no albums in your library to choose from")
@@ -306,20 +304,9 @@ class AlexaSkillRouter:
         session_attributes["active_player_id"] = player_id
         if self._is_alexa_player(player_id):
             return with_session_attributes(empty_response(), session_attributes)
+        where = f" on {player_name}" if room else ""
         return with_session_attributes(
-            speech_response(f"Playing a random album: {label}."), session_attributes
-        )
-
-    def _play_music_without_room(
-        self,
-        query: str,
-        session_attributes: dict[str, Any],
-        active_player_id: str,
-        media_type: str | None,
-    ) -> dict[str, Any]:
-        body = {"request": {"intent": {"slots": {"Query": {"value": query}, "Room": {"value": ""}}}}}
-        return self._play_music(
-            body, session_attributes, active_player_id, media_type, parse_room=False
+            speech_response(f"Playing a random album{where}: {label}."), session_attributes
         )
 
     def _play_in_room(

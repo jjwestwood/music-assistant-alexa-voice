@@ -111,10 +111,22 @@ def alexa() -> tuple[dict, int]:
         try:
             verifier.verify(request.headers, raw_body, body)
         except VerificationFailed as exc:
-            logger.warning("Rejected Alexa request from %s: %s", request.remote_addr, exc)
+            # Behind the reverse proxy remote_addr is the proxy; X-Real-IP is the caller (log only).
+            client = request.headers.get("X-Real-IP") or request.remote_addr
+            logger.warning("Rejected Alexa request from %s: %s", client, exc)
             return jsonify({"error": "request verification failed"}), 400
 
-    response = router.handle(body)
+    try:
+        response = router.handle(body)
+    except Exception:
+        logger.exception("Unhandled error answering an Alexa request")
+        response = {
+            "version": "1.0",
+            "response": {
+                "outputSpeech": {"type": "PlainText", "text": "Sorry, something went wrong."},
+                "shouldEndSession": True,
+            },
+        }
     return jsonify(response), 200
 
 

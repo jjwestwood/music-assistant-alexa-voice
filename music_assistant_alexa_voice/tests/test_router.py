@@ -74,6 +74,8 @@ RESULTS = {
     "stand": {"tracks": [song("Stand", "R.E.M.", "sp://track/stand")]},
     "stand by me": {"tracks": [song("Stand by Me", "Ben E. King", "sp://track/sbm")]},
     "heat waves": {"tracks": [song("Heat Waves", "Glass Animals", "sp://track/heat")]},
+    "something in the way": {"tracks": [song("Something in the Way", "Nirvana", "sp://track/sitw")]},
+    "stand by me": {"tracks": [song("Stand by Me", "Ben E. King", "sp://track/sbm")]},
 }
 
 
@@ -216,3 +218,73 @@ def test_typed_intent_is_never_vague():
     router, ma = make()
     router.handle(request("PlaySongIntent", "something"))
     assert ma.searches == [("something", ["track"])]
+
+
+
+# -- regressions from the 2026-11-30 review ---------------------------------------------------
+
+def test_something_in_the_way_is_a_song_not_a_vague_request():
+    router, ma = make()
+    response = router.handle(request("PlayMusicIntent", "something in the way"))
+    assert ma.played == [("echo-studio", "sp://track/sitw", False)]
+    assert "outputSpeech" not in response["response"]
+
+
+def test_room_is_taken_from_the_last_in():
+    router, ma = make()
+    router.handle(request("PlayMusicIntent", "love in the dark in the kitchen"))
+    assert ma.played == [("kitchen", "sp://track/litd", False)]
+
+
+def test_by_artist_splits_at_the_last_by():
+    router, ma = make()
+    ma.results["stand by me"] = {"tracks": [song("Stand by Me", "Ben E. King", "sp://track/sbm")]}
+    router.handle(request("PlayMusicIntent", "stand by me by ben e king"))
+    assert ma.searches[0] == ("stand by me", ["track", "album"])
+    assert ma.played == [("echo-studio", "sp://track/sbm", False)]
+
+
+def test_by_artist_is_not_beaten_by_a_library_item_by_someone_else():
+    router, ma = make()
+    ma.library["heat waves"] = {"tracks": [{"name": "Heat Waves", "uri": "library://track/9",
+                                            "provider": "library",
+                                            "artists": [{"name": "Someone Else"}]}]}
+    router.handle(request("PlayMusicIntent", "heat waves by glass animals"))
+    assert ma.played == [("echo-studio", "sp://track/heat", False)]
+
+
+@pytest.mark.parametrize("intent,method", [
+    ("AMAZON.PauseIntent", "pause"), ("AMAZON.StopIntent", "stop"),
+    ("NextTrackIntent", "next_track"), ("AMAZON.ResumeIntent", "play"),
+])
+def test_controls_on_an_echo_are_silent(intent, method):
+    router, ma = make()
+    calls = []
+    setattr(ma, method, lambda queue_id: calls.append(queue_id))
+    response = router.handle(request(intent))
+    assert calls == ["echo-studio"]
+    assert "outputSpeech" not in response["response"]
+
+
+def test_controls_on_other_players_are_spoken():
+    router, ma = make(default_player_id="sonos")
+    ma.pause = lambda queue_id: None
+    response = router.handle(request("AMAZON.PauseIntent"))
+    assert response["response"]["outputSpeech"]["text"] == "Paused."
+
+
+def test_launch_survives_music_assistant_errors():
+    router, ma = make()
+
+    def down():
+        raise RuntimeError("MA unreachable")
+
+    ma.list_players = down
+    body = {"request": {"type": "LaunchRequest"}}
+    assert "couldn't reach" in router.handle(body)["response"]["outputSpeech"]["text"]
+
+
+def test_launch_names_the_player():
+    router, ma = make()
+    text = router.handle({"request": {"type": "LaunchRequest"}})["response"]["outputSpeech"]["text"]
+    assert text == "Ready. Ask me to play something on Jonathan's Echo Studio."

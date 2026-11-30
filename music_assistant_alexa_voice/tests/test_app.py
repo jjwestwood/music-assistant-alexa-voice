@@ -44,3 +44,16 @@ def test_debug_pages_can_be_switched_off(monkeypatch, path):
     module = load_app(monkeypatch, DEBUG_PAGES="false")
     assert module.app.test_client().get(path).status_code == 404
     assert module.app.test_client().get("/health").status_code == 200
+
+
+
+def test_unexpected_router_error_still_answers_alexa(monkeypatch):
+    module = load_app(monkeypatch, SKILL_VERIFY_REQUESTS="false")
+
+    def boom(body):
+        raise RuntimeError("bug")
+
+    monkeypatch.setattr(module.router, "handle", boom)
+    response = module.app.test_client().post("/alexa", data=BODY, content_type="application/json")
+    assert response.status_code == 200
+    assert response.get_json()["response"]["outputSpeech"]["text"] == "Sorry, something went wrong."
