@@ -305,11 +305,11 @@ class MusicAssistantClient:
             mine = _credited_artists(item, mtype)
             if not mine:
                 return 0
-            # Two artists with the same name are different acts, so an artist is backed only by
-            # albums and tracks credited to it ("Duality" and "DUALITY" are not support).
+            # Only albums and tracks give support. Two artists with the same name are different
+            # acts ("Duality" and "DUALITY"), and an artist item backing its own self-titled
+            # album would make "play slipknot" play the album instead of the band.
             return sum(1 for (other, other_type), theirs in zip(named, credits)
-                       if other is not item and mine & theirs
-                       and not (mtype == "artist" and other_type == "artist"))
+                       if other is not item and other_type != "artist" and mine & theirs)
 
         best: tuple[tuple[float, int, int, int], dict[str, Any], str, float] | None = None
         for item, mtype, index, level, score in candidates:

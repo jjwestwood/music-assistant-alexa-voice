@@ -179,3 +179,13 @@ def test_popularity_does_not_override_corroboration():
         "tracks": [song],
     }
     assert pick(result, "dreamland")[0] == "spotify://album/ga1"
+
+
+def test_band_beats_its_self_titled_album():
+    # Live search for "slipknot", 2026-11-30: two editions of the album "Slipknot".
+    result = {
+        "artists": [item("Slipknot", "spotify://artist/slipknot")],
+        "albums": [item("Slipknot", "spotify://album/st", "Slipknot"),
+                   item("Slipknot", "spotify://album/st-10th", "Slipknot")],
+    }
+    assert pick(result, "slipknot")[0] == "spotify://artist/slipknot"
