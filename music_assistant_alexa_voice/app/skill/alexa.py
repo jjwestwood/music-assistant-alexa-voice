@@ -51,3 +51,10 @@ def with_session_attributes(response: dict[str, Any], attributes: dict[str, Any]
     if attributes:
         response["sessionAttributes"] = attributes
     return response
+
+
+def get_device_id(body: dict[str, Any]) -> str | None:
+    """The opaque, per-skill ID of the Echo that heard the request."""
+    system = (body.get("context") or {}).get("System") or {}
+    device_id = (system.get("device") or {}).get("deviceId")
+    return device_id if isinstance(device_id, str) and device_id else None

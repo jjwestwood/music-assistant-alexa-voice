@@ -1,0 +1,142 @@
+"""Router behaviour against a fake Music Assistant."""
+
+from __future__ import annotations
+
+import pytest
+
+from app.config import Settings
+from app.ma_client import MusicAssistantClient, MusicAssistantError
+from app.skill.router import AlexaSkillRouter
+
+PLAYERS = [
+    {"player_id": "echo-studio", "name": "Jonathan's Echo Studio", "provider": "alexa--abc"},
+    {"player_id": "kitchen", "name": "Kitchen", "provider": "alexa--abc"},
+    {"player_id": "sonos", "name": "Lounge Sonos", "provider": "sonos--1"},
+]
+
+
+class FakeMA(MusicAssistantClient):
+    def __init__(self, results):
+        self.results = results
+        self.searches: list[tuple[str, list[str] | None]] = []
+        self.played: list[tuple[str, str, bool]] = []
+
+    def list_players(self):
+        return PLAYERS
+
+    def search(self, query, limit=5, media_types=None):
+        self.searches.append((query, media_types))
+        return self.results.get(query, {})
+
+    def play_media(self, queue_id, media, *, radio_mode=False):
+        self.played.append((queue_id, media, radio_mode))
+
+
+class NowExecutor:
+    def submit(self, fn):
+        fn()
+
+
+def settings(**kw):
+    base = dict(ma_url="http://ma", ma_token="t", default_player_id="echo-studio")
+    base.update(kw)
+    return Settings(**base)
+
+
+def request(intent, query=None, device="dev-kitchen"):
+    slots = {"Query": {"name": "Query", "value": query}} if query else {}
+    return {
+        "context": {"System": {"device": {"deviceId": device}}},
+        "request": {"type": "IntentRequest", "intent": {"name": intent, "slots": slots}},
+    }
+
+
+def song(name, artist, uri):
+    return {"name": name, "uri": uri, "artists": [{"name": artist}]}
+
+
+RESULTS = {
+    "glass animals": {"artists": [{"name": "Glass Animals", "uri": "sp://artist/ga"}],
+                      "tracks": [song("Heat Waves", "Glass Animals", "sp://track/heat")]},
+    "love in the dark": {"tracks": [song("Love in the Dark", "Adele", "sp://track/litd")]},
+    "stand": {"tracks": [song("Stand", "R.E.M.", "sp://track/stand")]},
+    "stand by me": {"tracks": [song("Stand by Me", "Ben E. King", "sp://track/sbm")]},
+    "heat waves": {"tracks": [song("Heat Waves", "Glass Animals", "sp://track/heat")]},
+}
+
+
+def make(**kw):
+    ma = FakeMA(RESULTS)
+    return AlexaSkillRouter(settings(**kw), ma, executor=NowExecutor()), ma
+
+
+def test_play_artist_on_default_echo_is_silent():
+    router, ma = make()
+    response = router.handle(request("PlayMusicIntent", "glass animals"))
+    assert ma.played == [("echo-studio", "sp://artist/ga", False)]
+    assert "outputSpeech" not in response["response"]
+    assert response["response"]["shouldEndSession"] is True
+
+
+def test_device_map_routes_to_the_echo_you_spoke_to():
+    router, ma = make(device_map={"dev-kitchen": "kitchen"})
+    router.handle(request("PlayMusicIntent", "glass animals"))
+    assert ma.played[0][0] == "kitchen"
+
+
+def test_non_alexa_player_gets_a_spoken_confirmation():
+    router, ma = make(default_player_id="sonos")
+    response = router.handle(request("PlayMusicIntent", "heat waves"))
+    assert response["response"]["outputSpeech"]["text"] == "Playing Heat Waves by Glass Animals."
+
+
+def test_room_in_query_routes_to_that_player():
+    router, ma = make()
+    router.handle(request("PlayMusicIntent", "glass animals in the kitchen"))
+    assert ma.played == [("kitchen", "sp://artist/ga", False)]
+
+
+def test_title_containing_in_is_not_a_room():
+    router, ma = make()
+    router.handle(request("PlayMusicIntent", "love in the dark"))
+    assert ma.played == [("echo-studio", "sp://track/litd", False)]
+
+
+def test_by_artist_split():
+    router, ma = make()
+    router.handle(request("PlayMusicIntent", "heat waves by glass animals"))
+    assert ma.searches[0] == ("heat waves", ["track", "album"])
+    assert ma.played == [("echo-studio", "sp://track/heat", False)]
+
+
+def test_by_inside_a_title_falls_back_to_the_whole_phrase():
+    router, ma = make()
+    router.handle(request("PlayMusicIntent", "stand by me"))
+    assert ma.played == [("echo-studio", "sp://track/sbm", False)]
+
+
+def test_typed_intent_searches_one_type():
+    router, ma = make()
+    router.handle(request("PlayArtistIntent", "glass animals"))
+    assert ma.searches == [("glass animals", ["artist"])]
+
+
+def test_artist_radio_setting():
+    router, ma = make(artist_radio=True)
+    router.handle(request("PlayMusicIntent", "glass animals"))
+    assert ma.played == [("echo-studio", "sp://artist/ga", True)]
+
+
+def test_nothing_found_is_spoken():
+    router, ma = make()
+    response = router.handle(request("PlayMusicIntent", "zzzz"))
+    assert "couldn't" in response["response"]["outputSpeech"]["text"]
+    assert ma.played == []
+
+
+def test_controls_use_the_mapped_player():
+    router, ma = make(device_map={"dev-kitchen": "kitchen"})
+    calls = []
+    ma.pause = lambda queue_id: calls.append(queue_id)
+    router.handle(request("AMAZON.PauseIntent"))
+    assert calls == ["kitchen"]

@@ -3,43 +3,68 @@
 from __future__ import annotations
 
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from app.config import Settings
-from app.ma_client import MusicAssistantClient, MusicAssistantError
+from app.ma_client import MusicAssistantClient, MusicAssistantError, NoArtistMatch
 from app.skill.alexa import (
     empty_response,
+    get_device_id,
     get_intent_name,
     get_session_attributes,
     get_slot_value,
     speech_response,
     with_session_attributes,
 )
-from app.skill.query_parse import split_query_and_room
+from app.skill.query_parse import split_by_artist, split_query_and_room
 
 logger = logging.getLogger(__name__)
 
+# Intents that name the media type explicitly search only that type.
+TYPED_PLAY_INTENTS = {
+    "PlayArtistIntent": "artist",
+    "PlayAlbumIntent": "album",
+    "PlayPlaylistIntent": "playlist",
+    "PlaySongIntent": "track",
+}
+
+# Players whose MA provider plays through Alexa itself. Starting playback on one
+# makes MA send the Echo its own "ask music assistant to play audio" command, so
+# this skill must not talk over it.
+ALEXA_PROVIDER_PREFIX = "alexa"
+
 
 class AlexaSkillRouter:
-    def __init__(self, settings: Settings, ma: MusicAssistantClient) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        ma: MusicAssistantClient,
+        executor: ThreadPoolExecutor | None = None,
+    ) -> None:
         self._settings = settings
         self._ma = ma
+        # Alexa waits about 8 s for an answer; starting playback on an Echo can take
+        # longer, so play_media runs after the reply has been sent.
+        self._executor = executor or ThreadPoolExecutor(max_workers=2, thread_name_prefix="play")
 
     def handle(self, body: dict[str, Any]) -> dict[str, Any]:
         request = body.get("request") or {}
         request_type = request.get("type")
         session_attributes = get_session_attributes(body)
+        default_player_id = self._default_player_for(body)
 
         if request_type == "LaunchRequest":
             player_id, player_name = self._ma.resolve_player(
                 None,
-                default_player_id=self._settings.default_player_id,
+                default_player_id=default_player_id,
                 aliases=self._settings.player_aliases,
             )
             session_attributes["active_player_id"] = player_id
             return with_session_attributes(
                 speech_response(
-                    f"Music Assistant is ready. Ask me to play something on {player_name}."
+                    f"Music Assistant is ready. Ask me to play something on {player_name}.",
+                    end_session=False,
                 ),
                 session_attributes,
             )
@@ -51,11 +76,15 @@ class AlexaSkillRouter:
         if not intent_name:
             return speech_response("Sorry, I didn't understand that.")
 
-        active_player_id = session_attributes.get("active_player_id") or self._settings.default_player_id
+        active_player_id = session_attributes.get("active_player_id") or default_player_id
 
         try:
             if intent_name == "PlayMusicIntent":
-                return self._play_music(body, session_attributes, active_player_id)
+                return self._play_music(body, session_attributes, active_player_id, None)
+            if intent_name in TYPED_PLAY_INTENTS:
+                return self._play_music(
+                    body, session_attributes, active_player_id, TYPED_PLAY_INTENTS[intent_name]
+                )
             if intent_name == "PlayInRoomIntent":
                 return self._play_in_room(body, session_attributes, active_player_id)
             if intent_name == "AMAZON.PauseIntent":
@@ -84,7 +113,9 @@ class AlexaSkillRouter:
                 )
             if intent_name == "AMAZON.HelpIntent":
                 return speech_response(
-                    "You can say play Fleetwood Mac, play jazz in the kitchen, play in the kitchen, pause, resume, stop, next, or previous."
+                    "You can say play Fleetwood Mac, play the album Rumours, play the playlist "
+                    "Chill, play jazz in the kitchen, pause, resume, stop, next, or previous.",
+                    end_session=False,
                 )
             if intent_name == "AMAZON.FallbackIntent":
                 return speech_response("Sorry, I didn't catch that. Try asking me to play something.")
@@ -103,38 +134,125 @@ class AlexaSkillRouter:
 
         return speech_response("Sorry, I didn't understand that.")
 
+    # -- helpers -------------------------------------------------------------
+
+    def _default_player_for(self, body: dict[str, Any]) -> str:
+        """The MA player paired with the Echo that heard the request, else the default."""
+        device_id = get_device_id(body)
+        if device_id and device_id in self._settings.device_map:
+            return self._settings.device_map[device_id]
+        if device_id:
+            logger.info("Alexa device %s is not in DEVICE_MAP; using the default player", device_id)
+        return self._settings.default_player_id
+
+    def _is_alexa_player(self, player_id: str) -> bool:
+        try:
+            player = self._ma.get_player(player_id) or {}
+        except Exception:
+            return False
+        provider = str(player.get("provider") or "")
+        return provider.startswith(ALEXA_PROVIDER_PREFIX)
+
+    def _start_playback(self, player_id: str, uri: str, radio_mode: bool) -> None:
+        def run() -> None:
+            try:
+                self._ma.play_media(player_id, uri, radio_mode=radio_mode)
+                logger.info("Started %s on %s", uri, player_id)
+            except Exception:
+                logger.exception("play_media failed for %s on %s", uri, player_id)
+
+        self._executor.submit(run)
+
     def _play_music(
         self,
         body: dict[str, Any],
         session_attributes: dict[str, Any],
         active_player_id: str,
+        media_type: str | None,
+        *,
+        parse_room: bool = True,
     ) -> dict[str, Any]:
         query = get_slot_value(body, "Query")
         room = get_slot_value(body, "Room")
         if not query:
             return with_session_attributes(
-                speech_response("What would you like me to play?"),
+                speech_response("What would you like me to play?", end_session=False),
                 session_attributes,
             )
 
-        if not room:
-            query, room = split_query_and_room(query)
+        room_from_query = False
+        if not room and parse_room:
+            split_query, split_room = split_query_and_room(query)
+            if split_room:
+                query, room, room_from_query = split_query, split_room, True
 
-        player_id, player_name = self._ma.resolve_player(
-            room,
-            default_player_id=active_player_id,
-            aliases=self._settings.player_aliases,
-        )
-        search_result = self._ma.search(query)
-        uri, label, radio_mode = self._ma.pick_media(search_result)
-        self._ma.play_media(player_id, uri, radio_mode=radio_mode)
+        by_artist = None
+        search_types = [media_type] if media_type else None
+        if media_type in (None, "track", "album"):
+            title, by_artist = split_by_artist(query)
+            if by_artist:
+                query = title
+                search_types = [media_type] if media_type else ["track", "album"]
+
+        try:
+            player_id, player_name = self._ma.resolve_player(
+                room,
+                default_player_id=active_player_id,
+                aliases=self._settings.player_aliases,
+            )
+        except MusicAssistantError:
+            if not room_from_query:
+                raise
+            # "love in the dark" is a title, not a room: search the whole phrase instead.
+            original = get_slot_value(body, "Query") or ""
+            return self._play_music_without_room(
+                original, session_attributes, active_player_id, media_type
+            )
+        try:
+            search_result = self._ma.search(query, media_types=search_types)
+            uri, label, radio_mode = self._ma.pick_media(
+                search_result,
+                query,
+                media_type=media_type,
+                by_artist=by_artist,
+                artist_radio=self._settings.artist_radio,
+            )
+        except NoArtistMatch:
+            # "stand by me" is a title: search the whole phrase.
+            query = f"{query} by {by_artist}"
+            search_result = self._ma.search(
+                query, media_types=[media_type] if media_type else None
+            )
+            uri, label, radio_mode = self._ma.pick_media(
+                search_result,
+                query,
+                media_type=media_type,
+                artist_radio=self._settings.artist_radio,
+            )
+        logger.info("Query %r on %s -> %s (%s)", query, player_id, uri, label)
+        self._start_playback(player_id, uri, radio_mode)
         session_attributes["active_player_id"] = player_id
 
+        if self._is_alexa_player(player_id):
+            # MA is about to send this Echo its own command; stay silent so it is not talked over.
+            return with_session_attributes(empty_response(), session_attributes)
         if room:
             text = f"Playing {label} on {player_name}."
         else:
             text = f"Playing {label}."
         return with_session_attributes(speech_response(text), session_attributes)
+
+    def _play_music_without_room(
+        self,
+        query: str,
+        session_attributes: dict[str, Any],
+        active_player_id: str,
+        media_type: str | None,
+    ) -> dict[str, Any]:
+        body = {"request": {"intent": {"slots": {"Query": {"value": query}, "Room": {"value": ""}}}}}
+        return self._play_music(
+            body, session_attributes, active_player_id, media_type, parse_room=False
+        )
 
     def _play_in_room(
         self,
@@ -145,7 +263,7 @@ class AlexaSkillRouter:
         room = get_slot_value(body, "Room")
         if not room:
             return with_session_attributes(
-                speech_response("Which room should I play in?"),
+                speech_response("Which room should I play in?", end_session=False),
                 session_attributes,
             )
 

@@ -1,0 +1,153 @@
+{
+  "interactionModel": {
+    "languageModel": {
+      "invocationName": "music assistant",
+      "intents": [
+        {
+          "name": "PlayMusicIntent",
+          "slots": [
+            {
+              "name": "Query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "play {Query}",
+            "start {Query}",
+            "start playing {Query}",
+            "put on {Query}"
+          ]
+        },
+        {
+          "name": "PlayArtistIntent",
+          "slots": [
+            {
+              "name": "Query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "play music by {Query}",
+            "play songs by {Query}",
+            "play something by {Query}",
+            "play the artist {Query}",
+            "play artist {Query}"
+          ]
+        },
+        {
+          "name": "PlayAlbumIntent",
+          "slots": [
+            {
+              "name": "Query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "play the album {Query}",
+            "play album {Query}",
+            "play the record {Query}"
+          ]
+        },
+        {
+          "name": "PlayPlaylistIntent",
+          "slots": [
+            {
+              "name": "Query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "play the playlist {Query}",
+            "play playlist {Query}",
+            "play my playlist {Query}"
+          ]
+        },
+        {
+          "name": "PlaySongIntent",
+          "slots": [
+            {
+              "name": "Query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "play the song {Query}",
+            "play song {Query}",
+            "play the track {Query}",
+            "play track {Query}"
+          ]
+        },
+        {
+          "name": "PlayInRoomIntent",
+          "slots": [
+            {
+              "name": "Room",
+              "type": "AMAZON.Room"
+            }
+          ],
+          "samples": [
+            "play in {Room}",
+            "play in the {Room}",
+            "play music in {Room}",
+            "play music in the {Room}",
+            "resume in {Room}",
+            "resume in the {Room}"
+          ]
+        },
+        {
+          "name": "NextTrackIntent",
+          "slots": [],
+          "samples": [
+            "next",
+            "next song",
+            "next track",
+            "skip",
+            "skip song",
+            "skip track"
+          ]
+        },
+        {
+          "name": "PreviousTrackIntent",
+          "slots": [],
+          "samples": [
+            "previous",
+            "previous song",
+            "previous track",
+            "go back",
+            "last song",
+            "last track"
+          ]
+        },
+        {
+          "name": "AMAZON.PauseIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.ResumeIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.StopIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.CancelIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.HelpIntent",
+          "samples": [
+            "help",
+            "what can I say",
+            "what can you do"
+          ]
+        },
+        {
+          "name": "AMAZON.FallbackIntent",
+          "samples": []
+        }
+      ],
+      "types": []
+    }
+  }
+}

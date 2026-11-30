@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import uuid
 from typing import Any
 
@@ -13,6 +14,49 @@ logger = logging.getLogger(__name__)
 
 class MusicAssistantError(Exception):
     """Raised when Music Assistant returns an error response."""
+
+
+class NoArtistMatch(MusicAssistantError):
+    """No result is by the artist named after "by"; the "by" is part of the title."""
+
+
+# MA search result keys, and the media type each holds.
+RESULT_KEYS = {"artist": "artists", "album": "albums", "playlist": "playlists", "track": "tracks"}
+ALL_MEDIA_TYPES = ["track", "album", "artist", "playlist"]
+# An exact name match is most likely meant as the broadest thing with that name:
+# "play glass animals" means the artist, "play classic rock" the playlist.
+_EXACT_ORDER = ("artist", "playlist", "album", "track")
+# Without an exact match keep upstream's original order.
+_LOOSE_ORDER = ("track", "album", "playlist", "artist")
+
+
+def normalize(text: str) -> str:
+    """Lower-case, drop punctuation and a leading "the" for name comparison."""
+    text = re.sub(r"[^\w\s]", " ", text.casefold())
+    text = re.sub(r"\s+", " ", text).strip()
+    return text[4:] if text.startswith("the ") else text
+
+
+def _artist_names(item: dict[str, Any]) -> list[str]:
+    names = [normalize(a.get("name") or "") for a in item.get("artists") or [] if isinstance(a, dict)]
+    artist = item.get("artist")
+    if isinstance(artist, dict) and artist.get("name"):
+        names.append(normalize(artist["name"]))
+    return [n for n in names if n]
+
+
+def _match_level(item: dict[str, Any], wanted: str, by_artist: str | None) -> int:
+    """3: name and artist match, 2: exact name, 1: partial name, 0: none."""
+    name = normalize(item.get("name") or "")
+    if not name or not wanted:
+        return 0
+    if name == wanted:
+        if by_artist and by_artist in _artist_names(item):
+            return 3
+        return 2
+    if wanted in name or name in wanted:
+        return 1
+    return 0
 
 
 class MusicAssistantClient:
@@ -58,15 +102,26 @@ class MusicAssistantClient:
         result = self.command("players/all")
         return result or []
 
-    def search(self, query: str, limit: int = 5) -> dict[str, Any]:
+    def search(
+        self,
+        query: str,
+        limit: int = 5,
+        media_types: list[str] | None = None,
+    ) -> dict[str, Any]:
         return self.command(
             "music/search",
             {
                 "search_query": query,
-                "media_types": ["track", "album", "artist", "playlist"],
+                "media_types": media_types or ALL_MEDIA_TYPES,
                 "limit": limit,
             },
         ) or {}
+
+    def get_player(self, player_id: str) -> dict[str, Any] | None:
+        for player in self.list_players():
+            if player.get("player_id") == player_id:
+                return player
+        return None
 
     def play_media(
         self,
@@ -75,14 +130,11 @@ class MusicAssistantClient:
         *,
         radio_mode: bool = False,
     ) -> None:
-        self.command(
-            "player_queues/play_media",
-            {
-                "queue_id": queue_id,
-                "media": media,
-                "radio_mode": radio_mode,
-            },
-        )
+        args: dict[str, Any] = {"queue_id": queue_id, "media": media}
+        if radio_mode:
+            # Deprecated in MA 2.10 (translated to a radio playlist) but still accepted.
+            args["radio_mode"] = True
+        self.command("player_queues/play_media", args)
 
     def pause(self, queue_id: str) -> None:
         self.command("player_queues/pause", {"queue_id": queue_id})
@@ -135,21 +187,45 @@ class MusicAssistantClient:
 
         raise MusicAssistantError(f"No Music Assistant player matched '{room}'")
 
-    def pick_media(self, search_result: dict[str, Any]) -> tuple[str, str, bool]:
-        """Return (uri, label, radio_mode)."""
-        for media_type, radio_mode in (
-            ("tracks", False),
-            ("albums", False),
-            ("playlists", False),
-            ("artists", True),
-        ):
-            items = search_result.get(media_type) or []
-            if not items:
-                continue
-            item = items[0]
-            uri = item.get("uri")
-            if not uri:
-                continue
-            label = item.get("name") or uri
-            return uri, label, radio_mode
-        raise MusicAssistantError("No playable results found for that request")
+    def pick_media(
+        self,
+        search_result: dict[str, Any],
+        query: str = "",
+        *,
+        media_type: str | None = None,
+        by_artist: str | None = None,
+        artist_radio: bool = False,
+    ) -> tuple[str, str, bool]:
+        """Return (uri, label, radio_mode) for the best result.
+
+        media_type limits the choice to one type (the user said "album", "playlist"...).
+        by_artist prefers items by that artist ("play heat waves by glass animals").
+        """
+        wanted = normalize(query)
+        artist = normalize(by_artist) if by_artist else None
+        types = (media_type,) if media_type else ALL_MEDIA_TYPES
+
+        best: tuple[tuple[int, int, int], dict[str, Any], str] | None = None
+        for mtype in types:
+            items = search_result.get(RESULT_KEYS[mtype]) or []
+            for index, item in enumerate(items):
+                if not isinstance(item, dict) or not item.get("uri"):
+                    continue
+                level = _match_level(item, wanted, artist)
+                order = _EXACT_ORDER if level >= 2 else _LOOSE_ORDER
+                # Lower sorts first: higher match level, then type order, then MA's own ranking.
+                key = (-level, order.index(mtype), index)
+                if best is None or key < best[0]:
+                    best = (key, item, mtype)
+
+        if artist and (best is None or best[0][0] != -3):
+            raise NoArtistMatch(f"nothing named {query!r} by {by_artist!r}")
+        if best is None:
+            raise MusicAssistantError("No playable results found for that request")
+        _, item, mtype = best
+        label = item.get("name") or item["uri"]
+        if mtype in ("track", "album"):
+            artists = [a.get("name") for a in item.get("artists") or [] if isinstance(a, dict)]
+            if artists and artists[0]:
+                label = f"{label} by {artists[0]}"
+        return item["uri"], label, (mtype == "artist" and artist_radio)

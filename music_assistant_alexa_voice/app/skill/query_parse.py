@@ -29,3 +29,18 @@ def split_query_and_room(query: str) -> tuple[str, str | None]:
             return search_query, room
 
     return text, None
+
+
+_BY_ARTIST_PATTERN = re.compile(r"^(.+?)\s+by\s+(.+)$", re.IGNORECASE)
+
+
+def split_by_artist(query: str) -> tuple[str, str | None]:
+    """Return (title, artist) for "heat waves by glass animals", else (query, None)."""
+    text = query.strip()
+    match = _BY_ARTIST_PATTERN.match(text)
+    if not match:
+        return text, None
+    title, artist = match.group(1).strip(), match.group(2).strip()
+    if not title or not artist:
+        return text, None
+    return title, artist
