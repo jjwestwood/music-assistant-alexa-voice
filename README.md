@@ -68,6 +68,19 @@ Edit `.env`:
 | `MA_TOKEN` | MA API bearer token |
 | `DEFAULT_PLAYER_ID` | Player ID to use when no room is specified |
 | `PLAYER_ALIASES` | Optional JSON map of friendly names → player IDs |
+| `SKILL_ID` | Your skill's ID (`amzn1.ask.skill...`). Requests for other skills are rejected. Strongly recommended |
+| `SKILL_VERIFY_REQUESTS` | Default `true`: check Alexa's signature, certificate chain and timestamp. Turn off only for local testing |
+| `DEVICE_MAP` | Optional JSON map of Alexa deviceId → player ID, so "play X" plays on the Echo you spoke to. Unknown device IDs are logged |
+| `DEBUG_PAGES` | Default `true`. Set `false` to hide `/` and `/players` (they list your players without authentication) |
+| `ARTIST_RADIO` | Default `false`: an artist plays their own tracks. `true` plays a radio of similar artists |
+
+### Request verification
+
+`/alexa` only accepts requests that Amazon signed: the `SignatureCertChainUrl` must be under
+`https://s3.amazonaws.com/echo.api/`, the certificate chain must be valid now, chain to a trusted root and be
+issued for `echo-api.amazon.com`, the `Signature-256` must match the body, and the timestamp must be within
+150 seconds. With `SKILL_ID` set, the request must also be for your skill. Anything else gets HTTP 400.
+This matters when the endpoint is reachable from the internet: without it anyone could control your players.
 
 ## Alternative: self-hosted HTTPS
 
@@ -90,7 +103,12 @@ https://alexa-voice.example.com/alexa
 | Voice command | MA API action |
 |---|---|
 | play {query} | `music/search` → `player_queues/play_media` |
-| play {query} in {room} | resolves player → play |
+| play music by / the artist {query} | artists only |
+| play the album {query} | albums only |
+| play the playlist {query} | playlists only |
+| play the song {query} | tracks only |
+| play {title} by {artist} | that artist's track or album, else the whole phrase |
+| play {query} in {room} | resolves player → play (if {room} is not a player, the whole phrase is searched) |
 | pause | `player_queues/pause` |
 | resume | `player_queues/play` |
 | stop / cancel | `player_queues/stop` |
@@ -107,6 +125,20 @@ custom_components/
 hacs.json
 docker-compose.yml                 Standalone Docker option
 ```
+
+## Search ranking
+
+An exact name match wins, and is taken as the broadest thing with that name: artist, then playlist, then album,
+then track ("play glass animals" plays the artist, "play classic rock" the playlist). Without an exact match
+the order is track, album, playlist, artist.
+
+## Playing on an Echo
+
+When the target player belongs to Music Assistant's `alexa` provider, the skill answers Alexa at once and
+without speech, then starts playback in the background: Music Assistant then sends that Echo its own
+"ask music assistant to play audio" command (via the
+[Alexa skill prototype](https://github.com/alams154/music-assistant-alexa-skill-prototype)), which must not be
+talked over. Give this skill a different invocation name from that one.
 
 ## Notes
 
