@@ -7,7 +7,13 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from app.config import Settings
-from app.ma_client import MusicAssistantClient, MusicAssistantError, NoArtistMatch, merge_results
+from app.ma_client import (
+    MusicAssistantClient,
+    MusicAssistantError,
+    NoArtistMatch,
+    merge_results,
+    normalize,
+)
 from app.skill.alexa import (
     empty_response,
     get_device_id,
@@ -27,6 +33,14 @@ TYPED_PLAY_INTENTS = {
     "PlayAlbumIntent": "album",
     "PlayPlaylistIntent": "playlist",
     "PlaySongIntent": "track",
+}
+
+# Requests that name nothing in particular play a random album from the library.
+VAGUE_QUERIES = {
+    "something", "anything", "music", "some music", "any music", "something good",
+    "something random", "anything random", "random", "random music", "a random album",
+    "random album", "an album", "any album", "some songs", "a song", "whatever",
+    "surprise me", "something else", "some tunes", "tunes",
 }
 
 # Players whose MA provider plays through Alexa itself. Starting playback on one
@@ -208,6 +222,9 @@ class AlexaSkillRouter:
             if split_room:
                 query, room, room_from_query = split_query, split_room, True
 
+        if media_type is None and normalize(query) in VAGUE_QUERIES:
+            return self._play_random_album(room, session_attributes, active_player_id)
+
         by_artist = None
         search_types = [media_type] if media_type else None
         if media_type in (None, "track", "album"):
@@ -265,6 +282,33 @@ class AlexaSkillRouter:
         else:
             text = f"Playing {label}."
         return with_session_attributes(speech_response(text), session_attributes)
+
+    def _play_random_album(
+        self,
+        room: str | None,
+        session_attributes: dict[str, Any],
+        active_player_id: str,
+    ) -> dict[str, Any]:
+        player_id, player_name = self._ma.resolve_player(
+            room,
+            default_player_id=active_player_id,
+            aliases=self._settings.player_aliases,
+        )
+        album = self._ma.random_album()
+        if album is None:
+            raise MusicAssistantError("There are no albums in your library to choose from")
+        label = album.get("name") or album["uri"]
+        artists = [a.get("name") for a in album.get("artists") or [] if isinstance(a, dict)]
+        if artists and artists[0]:
+            label = f"{label} by {artists[0]}"
+        logger.info("Vague request on %s -> random album %s (%s)", player_id, album["uri"], label)
+        self._start_playback(player_id, album["uri"], False)
+        session_attributes["active_player_id"] = player_id
+        if self._is_alexa_player(player_id):
+            return with_session_attributes(empty_response(), session_attributes)
+        return with_session_attributes(
+            speech_response(f"Playing a random album: {label}."), session_attributes
+        )
 
     def _play_music_without_room(
         self,

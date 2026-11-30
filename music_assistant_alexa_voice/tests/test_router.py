@@ -32,6 +32,10 @@ class FakeMA(MusicAssistantClient):
         self.searches.append((query, media_types))
         return self.results.get(query, {})
 
+    def random_album(self):
+        return {"name": "Hold Your Colour", "uri": "library://album/42",
+                "artists": [{"name": "Pendulum"}]}
+
     def library_search(self, query, media_types=None, limit=50):
         self.library_queries.append(query)
         return self.library.get(query, {})
@@ -184,3 +188,31 @@ def test_room_alias_is_normalised():
     router, ma = make(player_aliases={"the bedroom": "echo-studio"})
     router.handle(request("PlayMusicIntent", "glass animals in the bedroom"))
     assert ma.played == [("echo-studio", "sp://artist/ga", False)]
+
+
+@pytest.mark.parametrize("phrase", ["something", "Something!", "some music", "surprise me"])
+def test_vague_request_plays_a_random_album(phrase):
+    router, ma = make()
+    router.handle(request("PlayMusicIntent", phrase))
+    assert ma.searches == []
+    assert ma.played == [("echo-studio", "library://album/42", False)]
+
+
+def test_vague_request_with_a_room():
+    router, ma = make()
+    router.handle(request("PlayMusicIntent", "something in the kitchen"))
+    assert ma.played == [("kitchen", "library://album/42", False)]
+
+
+def test_vague_request_spoken_confirmation_on_non_alexa_player():
+    router, ma = make(default_player_id="sonos")
+    response = router.handle(request("PlayMusicIntent", "anything"))
+    assert response["response"]["outputSpeech"]["text"] == (
+        "Playing a random album: Hold Your Colour by Pendulum."
+    )
+
+
+def test_typed_intent_is_never_vague():
+    router, ma = make()
+    router.handle(request("PlaySongIntent", "something"))
+    assert ma.searches == [("something", ["track"])]

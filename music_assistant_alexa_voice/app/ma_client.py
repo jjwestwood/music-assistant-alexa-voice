@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import random
 import re
 import uuid
 from difflib import SequenceMatcher
@@ -196,6 +197,26 @@ class MusicAssistantClient:
                 items = []
             out[RESULT_KEYS[mtype]] = items if isinstance(items, list) else []
         return out
+
+    def random_album(self) -> dict[str, Any] | None:
+        """A random album from the user's library, for "play something"."""
+        try:
+            items = self.command(
+                "music/recommendations/items",
+                {"provider": "recommendations", "item_id": "random_albums"},
+            ) or []
+        except Exception as exc:
+            logger.warning("Random albums row failed: %s", exc)
+            items = []
+        albums = [i for i in items if isinstance(i, dict) and i.get("uri")]
+        if not albums:
+            try:
+                library = self.command("music/albums/library_items", {"limit": 200}) or []
+            except Exception as exc:
+                logger.warning("Library albums failed: %s", exc)
+                library = []
+            albums = [i for i in library if isinstance(i, dict) and i.get("uri")]
+        return random.choice(albums) if albums else None
 
     def get_player(self, player_id: str) -> dict[str, Any] | None:
         for player in self.list_players():

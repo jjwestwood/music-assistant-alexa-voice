@@ -108,6 +108,7 @@ https://alexa-voice.example.com/alexa
 | play the playlist {query} | playlists only |
 | play the song {query} | tracks only |
 | play {title} by {artist} | that artist's track or album, else the whole phrase |
+| play something / anything / some music / surprise me | a random album from your library (Music Assistant's "Random albums" row) |
 | play {query} in {room} | resolves player → play (if {room} is not a player, the whole phrase is searched) |
 | pause | `player_queues/pause` |
 | resume | `player_queues/play` |
