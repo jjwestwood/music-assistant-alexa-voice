@@ -17,10 +17,18 @@ options:
   default_player_id: ""
   player_aliases: "{}"
   port: 5000
+  skill_id: ""
+  device_map: "{}"
+  debug_pages: true
+  artist_radio: false
 schema:
   ma_url: url
   ma_token: password
   default_player_id: str
   player_aliases: str
   port: port
+  skill_id: str
+  device_map: str
+  debug_pages: bool
+  artist_radio: bool
 map: []

@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import html
+import json
 import logging
 
-from flask import Flask, Response, jsonify, request
+from flask import Flask, Response, abort, jsonify, request
 
 from app.config import Settings
 from app.ma_client import MusicAssistantClient
 from app.skill.router import AlexaSkillRouter
+from app.verify import AlexaRequestVerifier, VerificationFailed
 
 logging.basicConfig(
     level=logging.INFO,
@@ -19,8 +21,21 @@ logging.basicConfig(
 settings = Settings.from_env()
 ma_client = MusicAssistantClient(settings.ma_url, settings.ma_token)
 router = AlexaSkillRouter(settings, ma_client)
+verifier = AlexaRequestVerifier(settings.skill_id) if settings.skill_verify_requests else None
+
+logger = logging.getLogger(__name__)
+if verifier is None:
+    logger.warning("SKILL_VERIFY_REQUESTS is off: /alexa accepts unsigned requests. Use only for local testing.")
+elif not settings.skill_id:
+    logger.warning("SKILL_ID is not set: any Alexa skill could send requests here. Set it to your skill's ID.")
 
 app = Flask(__name__)
+
+
+@app.before_request
+def _debug_pages_switch() -> None:
+    if not settings.debug_pages and request.endpoint in {"index", "players"}:
+        abort(404)
 
 
 def _list_players_payload() -> tuple[dict, int]:
@@ -84,7 +99,21 @@ def index() -> Response:
 
 @app.post("/alexa")
 def alexa() -> tuple[dict, int]:
-    body = request.get_json(silent=True) or {}
+    raw_body = request.get_data(cache=False)
+    try:
+        body = json.loads(raw_body)
+    except ValueError:
+        return jsonify({"error": "invalid JSON"}), 400
+    if not isinstance(body, dict):
+        return jsonify({"error": "invalid request"}), 400
+
+    if verifier is not None:
+        try:
+            verifier.verify(request.headers, raw_body, body)
+        except VerificationFailed as exc:
+            logger.warning("Rejected Alexa request from %s: %s", request.remote_addr, exc)
+            return jsonify({"error": "request verification failed"}), 400
+
     response = router.handle(body)
     return jsonify(response), 200
 

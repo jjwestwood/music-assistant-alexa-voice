@@ -10,6 +10,10 @@ if [ -f /data/options.json ]; then
   export DEFAULT_PLAYER_ID="$(bashio::config 'default_player_id')"
   export PLAYER_ALIASES="$(bashio::config 'player_aliases')"
   export PORT="$(bashio::config 'port')"
+  export SKILL_ID="$(bashio::config 'skill_id')"
+  export DEVICE_MAP="$(bashio::config 'device_map')"
+  export DEBUG_PAGES="$(bashio::config 'debug_pages')"
+  export ARTIST_RADIO="$(bashio::config 'artist_radio')"
 else
   export MA_URL="${MA_URL:-http://d5369777-music-assistant:8095}"
   export MA_TOKEN="${MA_TOKEN:-}"
