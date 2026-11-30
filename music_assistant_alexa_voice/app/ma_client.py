@@ -249,21 +249,36 @@ class MusicAssistantClient:
                     )
             return default_player_id, default_player_id
 
-        key = room.strip().lower()
-        if key in aliases:
-            player_id = aliases[key]
-            players = self.list_players()
-            for player in players:
-                if player.get("player_id") == player_id:
-                    return player_id, player.get("display_name") or player.get("name") or player_id
-            return player_id, player_id
+        key = normalize(room)
+        normalized_aliases = {normalize(k): v for k, v in aliases.items()}
+        if key in normalized_aliases:
+            player_id = normalized_aliases[key]
+            player = self.get_player(player_id) or {}
+            return player_id, player.get("display_name") or player.get("name") or player_id
 
-        players = self.list_players()
-        for player in players:
-            display = (player.get("display_name") or player.get("name") or "").lower()
+        # Best match: exact name over partial, then Alexa players (the request came from an
+        # Echo, so "living room" means the Living room Dot, not "[TV] Living room"), then
+        # available players, then MA's order.
+        best: tuple[tuple[int, bool, bool, int], dict[str, Any]] | None = None
+        for index, player in enumerate(self.list_players()):
+            display = normalize(player.get("display_name") or player.get("name") or "")
+            player_id = normalize(str(player.get("player_id") or ""))
+            if key and key in (display, player_id):
+                rank = 0
+            elif key and (key in display or key in player_id
+                          or all(word in display.split() for word in key.split())):
+                rank = 1
+            else:
+                continue
+            is_alexa = str(player.get("provider") or "").startswith("alexa")
+            available = player.get("available", True) is not False
+            sort_key = (rank, not is_alexa, not available, index)
+            if best is None or sort_key < best[0]:
+                best = (sort_key, player)
+        if best is not None:
+            player = best[1]
             player_id = player.get("player_id", "")
-            if key in display or key in player_id.lower():
-                return player_id, player.get("display_name") or player.get("name") or player_id
+            return player_id, player.get("display_name") or player.get("name") or player_id
 
         raise MusicAssistantError(f"No Music Assistant player matched '{room}'")
 

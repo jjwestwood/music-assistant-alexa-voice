@@ -73,6 +73,7 @@ class AlexaSkillRouter:
             return empty_response()
 
         intent_name = get_intent_name(body)
+        self._log_request(body, request_type, intent_name, default_player_id)
         if not intent_name:
             return speech_response("Sorry, I didn't understand that.")
 
@@ -135,6 +136,20 @@ class AlexaSkillRouter:
         return speech_response("Sorry, I didn't understand that.")
 
     # -- helpers -------------------------------------------------------------
+
+    @staticmethod
+    def _log_request(
+        body: dict[str, Any], request_type: str | None, intent_name: str | None, player_id: str
+    ) -> None:
+        """One line per request, so misheard or unmatched requests can be diagnosed."""
+        slots = ((body.get("request") or {}).get("intent") or {}).get("slots") or {}
+        heard = {name: slot.get("value") for name, slot in slots.items()
+                 if isinstance(slot, dict) and slot.get("value")}
+        device = get_device_id(body) or ""
+        logger.info(
+            "Alexa %s %s heard=%s device=...%s player=%s",
+            request_type, intent_name or "-", heard, device[-6:], player_id,
+        )
 
     def _default_player_for(self, body: dict[str, Any]) -> str:
         """The MA player paired with the Echo that heard the request, else the default."""
@@ -209,12 +224,16 @@ class AlexaSkillRouter:
             )
         except MusicAssistantError:
             if not room_from_query:
+                logger.info("Room %r matches no player", room)
                 raise
+            logger.info("Room %r matches no player; searching the whole phrase", room)
             # "love in the dark" is a title, not a room: search the whole phrase instead.
             original = get_slot_value(body, "Query") or ""
             return self._play_music_without_room(
                 original, session_attributes, active_player_id, media_type
             )
+        if room:
+            logger.info("Room %r -> %s", room, player_id)
         try:
             search_result = self._search(query, search_types)
             uri, label, radio_mode = self._ma.pick_media(
@@ -277,6 +296,7 @@ class AlexaSkillRouter:
             default_player_id=active_player_id,
             aliases=self._settings.player_aliases,
         )
+        logger.info("Resume in room %r -> %s", room, player_id)
         self._ma.play(player_id)
         session_attributes["active_player_id"] = player_id
         return with_session_attributes(

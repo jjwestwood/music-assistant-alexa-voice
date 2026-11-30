@@ -12,6 +12,8 @@ PLAYERS = [
     {"player_id": "echo-studio", "name": "Jonathan's Echo Studio", "provider": "alexa--abc"},
     {"player_id": "kitchen", "name": "Kitchen", "provider": "alexa--abc"},
     {"player_id": "sonos", "name": "Lounge Sonos", "provider": "sonos--1"},
+    {"player_id": "upf877", "name": "[TV] Living room", "provider": "chromecast"},
+    {"player_id": "Living room Dot", "name": "Living room Dot", "provider": "alexa"},
 ]
 
 
@@ -164,3 +166,21 @@ def test_own_library_playlist_beats_a_strangers_exact_match():
     router.handle(request("PlayMusicIntent", "slipknot John"))
     assert ma.library_queries == ["slipknot John"]
     assert ma.played == [("echo-studio", "library://playlist/313", False)]
+
+
+def test_room_prefers_the_echo_over_a_tv_with_the_same_room_name():
+    router, ma = make()
+    router.handle(request("PlayMusicIntent", "glass animals in the living room"))
+    assert ma.played == [("Living room Dot", "sp://artist/ga", False)]
+
+
+def test_room_with_the_and_partial_player_name():
+    router, ma = make(default_player_id="kitchen")
+    router.handle(request("PlayMusicIntent", "glass animals on the echo studio"))
+    assert ma.played == [("echo-studio", "sp://artist/ga", False)]
+
+
+def test_room_alias_is_normalised():
+    router, ma = make(player_aliases={"the bedroom": "echo-studio"})
+    router.handle(request("PlayMusicIntent", "glass animals in the bedroom"))
+    assert ma.played == [("echo-studio", "sp://artist/ga", False)]
