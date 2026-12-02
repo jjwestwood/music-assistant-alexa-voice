@@ -456,3 +456,12 @@ def test_ask_jarvis_to_stop_still_stops(intent):
     body["session"] = {"new": True}
     router.handle(body)
     assert ma.stopped == ["Jonathan's Echo Studio"]
+
+
+@pytest.mark.parametrize("phrase", ["music in the kitchen", "music in kitchen"])
+def test_play_music_in_a_room_plays_a_random_album_there(phrase):
+    # "play music in the kitchen" reaches PlayMusicIntent ("play {Query}"), not PlayInRoomIntent.
+    router, ma = make_real()
+    response = router.handle(request("PlayMusicIntent", phrase))
+    assert ma.played == [("Kitchen", "library://album/42", False)]
+    assert "outputSpeech" not in response["response"]

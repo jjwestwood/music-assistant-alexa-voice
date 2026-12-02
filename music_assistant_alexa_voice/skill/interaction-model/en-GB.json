@@ -88,8 +88,6 @@
           "samples": [
             "play in {Room}",
             "play in the {Room}",
-            "play music in {Room}",
-            "play music in the {Room}",
             "resume in {Room}",
             "resume in the {Room}"
           ]
