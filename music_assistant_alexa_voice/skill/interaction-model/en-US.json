@@ -93,6 +93,42 @@
           ]
         },
         {
+          "name": "StopInRoomIntent",
+          "slots": [
+            {
+              "name": "Room",
+              "type": "AMAZON.Room"
+            }
+          ],
+          "samples": [
+            "stop in {Room}",
+            "stop in the {Room}",
+            "stop the {Room}",
+            "stop music in {Room}",
+            "stop music in the {Room}",
+            "stop the music in the {Room}",
+            "stop playing in the {Room}",
+            "turn off the music in the {Room}"
+          ]
+        },
+        {
+          "name": "PauseInRoomIntent",
+          "slots": [
+            {
+              "name": "Room",
+              "type": "AMAZON.Room"
+            }
+          ],
+          "samples": [
+            "pause in {Room}",
+            "pause in the {Room}",
+            "pause the {Room}",
+            "pause music in {Room}",
+            "pause music in the {Room}",
+            "pause the music in the {Room}"
+          ]
+        },
+        {
           "name": "NextTrackIntent",
           "slots": [],
           "samples": [

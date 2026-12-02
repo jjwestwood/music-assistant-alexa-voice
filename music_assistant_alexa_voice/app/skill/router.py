@@ -53,6 +53,14 @@ VAGUE_QUERIES = {
     "surprise me", "something else", "some tunes", "tunes",
 }
 
+# Commands for a named room ("stop in the kitchen" said to the Office Echo):
+# intent -> (MA client method, question when no room was heard, confirmation).
+ROOM_INTENTS = {
+    "PlayInRoomIntent": ("play", "Which room should I play in?", "Playing on {player}."),
+    "StopInRoomIntent": ("stop", "Which room should I stop?", "Stopping {player}."),
+    "PauseInRoomIntent": ("pause", "Which room should I pause?", "Pausing {player}."),
+}
+
 # Said inside an open conversation ("Ready..." -> "cancel"), these only end it: the music
 # already playing is left alone. "Ask jarvis to stop" (a new session) still stops playback.
 END_CONVERSATION_INTENTS = {"AMAZON.StopIntent", "AMAZON.CancelIntent"}
@@ -121,8 +129,8 @@ class AlexaSkillRouter:
                 return self._play_music(
                     body, session_attributes, active_player_id, TYPED_PLAY_INTENTS[intent_name]
                 )
-            if intent_name == "PlayInRoomIntent":
-                return self._play_in_room(body, session_attributes, active_player_id)
+            if intent_name in ROOM_INTENTS:
+                return self._control_in_room(body, session_attributes, active_player_id, intent_name)
             if intent_name in END_CONVERSATION_INTENTS and not self._is_new_session(body):
                 return empty_response()
             if intent_name in CONTROL_INTENTS:
@@ -135,7 +143,8 @@ class AlexaSkillRouter:
             if intent_name == "AMAZON.HelpIntent":
                 return speech_response(
                     "You can say play Fleetwood Mac, play the album Rumours, play the playlist "
-                    "Chill, play jazz in the kitchen, pause, resume, stop, next, or previous.",
+                    "Chill, play jazz in the kitchen, stop in the kitchen, pause, resume, stop, "
+                    "next, or previous.",
                     end_session=False,
                 )
             if intent_name == "AMAZON.FallbackIntent":
@@ -354,17 +363,19 @@ class AlexaSkillRouter:
             speech_response(f"Playing a random album{where}: {label}."), session_attributes
         )
 
-    def _play_in_room(
+    def _control_in_room(
         self,
         body: dict[str, Any],
         session_attributes: dict[str, Any],
         active_player_id: str,
+        intent_name: str,
     ) -> dict[str, Any]:
+        """ "play / stop / pause in the kitchen": the command goes to that room's player."""
+        command, question, confirmation = ROOM_INTENTS[intent_name]
         room = get_slot_value(body, "Room")
         if not room:
             return with_session_attributes(
-                speech_response("Which room should I play in?", end_session=False),
-                session_attributes,
+                speech_response(question, end_session=False), session_attributes
             )
 
         player_id, player_name = self._ma.resolve_player(
@@ -372,15 +383,22 @@ class AlexaSkillRouter:
             default_player_id=active_player_id,
             aliases=self._settings.player_aliases,
         )
-        logger.info("Resume in room %r -> %s", room, player_id)
+        logger.info("%s in room %r -> %s", command, room, player_id)
         self._run_later(
-            f"Resumed {player_id}", f"Resume failed on {player_id}", self._ma.play, player_id
+            f"{command} sent to {player_id}",
+            f"{command} failed on {player_id}",
+            getattr(self._ma, command),
+            player_id,
         )
         session_attributes["active_player_id"] = player_id
-        if self._is_alexa_player(player_id):
-            # MA relays the resume to the Echo by voice; do not talk over it.
+        if self._is_alexa_player(player_id) and player_id == self._own_player(body):
+            # MA relays the command to this same Echo by voice; do not talk over it.
             return with_session_attributes(empty_response(), session_attributes)
+        # Another room (or a player MA does not reach by voice): say what was done.
         return with_session_attributes(
-            speech_response(f"Playing on {player_name}."),
-            session_attributes,
+            speech_response(confirmation.format(player=player_name)), session_attributes
         )
+
+    def _own_player(self, body: dict[str, Any]) -> str | None:
+        """The MA player paired with the Echo that heard the request, if it is paired."""
+        return self._settings.device_map.get(get_device_id(body) or "")

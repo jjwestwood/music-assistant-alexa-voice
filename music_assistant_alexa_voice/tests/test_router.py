@@ -313,6 +313,7 @@ class RealPlayersMA(FakeMA):
         super().__init__(results, library)
         self.resumed: list[str] = []
         self.stopped: list[str] = []
+        self.paused: list[str] = []
 
     def list_players(self):
         return REAL_PLAYERS
@@ -322,6 +323,9 @@ class RealPlayersMA(FakeMA):
 
     def stop(self, queue_id):
         self.stopped.append(queue_id)
+
+    def pause(self, queue_id):
+        self.paused.append(queue_id)
 
 
 def popular(name, artist, uri, popularity=70):
@@ -423,8 +427,9 @@ def test_play_in_room_on_an_echo_is_silent_and_runs_after_the_reply():
             submitted.append(fn)
 
     ma = RealPlayersMA(REAL_RESULTS, REAL_LIBRARY)
-    router = AlexaSkillRouter(settings(default_player_id="Office"), ma, executor=LaterExecutor())
-    response = router.handle(room_request("kitchen"))
+    router = AlexaSkillRouter(settings(default_player_id="Office", device_map={"dev-kitchen": "Kitchen"}),
+                              ma, executor=LaterExecutor())
+    response = router.handle(room_request("kitchen"))   # said to the Kitchen Echo itself
     assert "outputSpeech" not in response["response"]
     assert ma.resumed == []          # nothing ran before the reply
     submitted[0]()
@@ -465,3 +470,67 @@ def test_play_music_in_a_room_plays_a_random_album_there(phrase):
     response = router.handle(request("PlayMusicIntent", phrase))
     assert ma.played == [("Kitchen", "library://album/42", False)]
     assert "outputSpeech" not in response["response"]
+
+
+# -- "stop / pause in the <room>" (2 Dec 2026: "ask jarvis to stop in the kitchen" from the Office
+# matched PlayInRoomIntent and resumed the Kitchen instead) -------------------------------------
+PAIRED = {"dev-office": "Office", "dev-kitchen": "Kitchen"}
+
+
+def room_intent(intent, room, device):
+    body = request(intent, device=device)
+    if room:
+        body["request"]["intent"]["slots"] = {"Room": {"name": "Room", "value": room}}
+    return body
+
+
+@pytest.mark.parametrize("intent,attr,spoken", [
+    ("StopInRoomIntent", "stopped", "Stopping Kitchen."),
+    ("PauseInRoomIntent", "paused", "Pausing Kitchen."),
+])
+def test_stop_or_pause_another_room_from_this_echo(intent, attr, spoken):
+    router, ma = make_real(default_player_id="Office", device_map=PAIRED)
+    response = router.handle(room_intent(intent, "kitchen", "dev-office"))
+    assert getattr(ma, attr) == ["Kitchen"]
+    assert ma.resumed == [] and ma.played == []
+    assert response["response"]["outputSpeech"]["text"] == spoken
+
+
+def test_stop_in_the_room_you_are_in_is_silent():
+    router, ma = make_real(default_player_id="Office", device_map=PAIRED)
+    response = router.handle(room_intent("StopInRoomIntent", "kitchen", "dev-kitchen"))
+    assert ma.stopped == ["Kitchen"]
+    assert "outputSpeech" not in response["response"]
+
+
+def test_play_in_another_room_is_confirmed_aloud():
+    router, ma = make_real(default_player_id="Office", device_map=PAIRED)
+    response = router.handle(room_intent("PlayInRoomIntent", "kitchen", "dev-office"))
+    assert ma.resumed == ["Kitchen"]
+    assert response["response"]["outputSpeech"]["text"] == "Playing on Kitchen."
+
+
+def test_stop_in_room_uses_aliases_and_partial_names():
+    router, ma = make_real(default_player_id="Office", device_map=PAIRED,
+                           player_aliases={"bedroom": "Jonathan's Echo Studio"})
+    router.handle(room_intent("StopInRoomIntent", "bedroom", "dev-office"))
+    router.handle(room_intent("StopInRoomIntent", "living room", "dev-office"))
+    assert ma.stopped == ["Jonathan's Echo Studio", "Living room Dot"]
+
+
+def test_stop_in_room_without_a_room_asks_which():
+    router, ma = make_real(default_player_id="Office", device_map=PAIRED)
+    response = router.handle(room_intent("StopInRoomIntent", None, "dev-office"))
+    assert ma.stopped == []
+    assert response["response"]["outputSpeech"]["text"] == "Which room should I stop?"
+    assert response["response"]["shouldEndSession"] is False
+
+
+def test_models_have_the_room_controls():
+    import json, pathlib
+    for loc in ("en-GB", "en-US"):
+        model = json.loads(pathlib.Path(f"skill/interaction-model/{loc}.json").read_text())
+        intents = {i["name"]: i for i in model["interactionModel"]["languageModel"]["intents"]}
+        assert "stop in the {Room}" in intents["StopInRoomIntent"]["samples"]
+        assert "pause in the {Room}" in intents["PauseInRoomIntent"]["samples"]
+        assert not any(s.startswith(("stop", "pause")) for s in intents["PlayInRoomIntent"]["samples"])

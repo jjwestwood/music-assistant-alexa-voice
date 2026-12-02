@@ -112,7 +112,8 @@ https://alexa-voice.example.com/alexa
 | play {title} by {artist} | that artist's track or album, else the whole phrase |
 | play something / anything / some music / surprise me | a random album from your library (Music Assistant's "Random albums" row) |
 | play {query} in {room} | resolves player → play. The last "in"/"on" is tried first ("love in the dark in the kitchen"); if no split names a player, the whole phrase is searched. A room guessed this way must be whole words of a player name, and "room" alone never counts ("elephant in the room"). If the whole phrase is a title in your library or a well-known song ("dancing in the kitchen"), that plays on the default player instead; strangers' playlists and obscure albums of that name do not count |
-| play in {room} | `player_queues/play` on that room's player (resumes its queue), after the reply; silent on Echos. "Play music in {room}" is not this: it is a vague request in that room (a random album) |
+| play in {room} | `player_queues/play` on that room's player (resumes its queue), after the reply. Silent when that player is the Echo you spoke to; otherwise "Playing on {room}". "Play music in {room}" is not this: it is a vague request in that room (a random album) |
+| stop / pause in {room}, stop the {room}, stop the music in the {room} | `player_queues/stop` / `pause` on that room's player, after the reply; same silent-or-confirm rule ("Stopping Kitchen.") |
 | pause | `player_queues/pause` |
 | resume | `player_queues/play` |
 | stop / cancel | `player_queues/stop`. Inside an open conversation (after "Ready..." or a question) they only end it and leave the music alone |
