@@ -120,6 +120,12 @@ https://alexa-voice.example.com/alexa
 | next / skip | `player_queues/next` |
 | previous / go back | `player_queues/previous` |
 
+Every Music Assistant call that acts on a player runs after Alexa has had its answer (an Echo can take 6 s or
+more to start or resume). Playback controls use their own small thread pool, so a stop never waits behind plays.
+The skill stays silent when the target is the Echo you spoke to, because Music Assistant then sends that Echo its
+own voice command; for another room's Echo, or a player that is not an Echo, it confirms aloud ("Playing Heat
+Waves by Glass Animals on Kitchen.").
+
 ## Project layout
 
 ```text

@@ -466,7 +466,8 @@ def test_ask_jarvis_to_stop_still_stops(intent):
 @pytest.mark.parametrize("phrase", ["music in the kitchen", "music in kitchen"])
 def test_play_music_in_a_room_plays_a_random_album_there(phrase):
     # "play music in the kitchen" reaches PlayMusicIntent ("play {Query}"), not PlayInRoomIntent.
-    router, ma = make_real()
+    # Said to the Kitchen Echo itself, so it stays silent for MA's hand-off.
+    router, ma = make_real(device_map={"dev-kitchen": "Kitchen"})
     response = router.handle(request("PlayMusicIntent", phrase))
     assert ma.played == [("Kitchen", "library://album/42", False)]
     assert "outputSpeech" not in response["response"]
@@ -534,3 +535,63 @@ def test_models_have_the_room_controls():
         assert "stop in the {Room}" in intents["StopInRoomIntent"]["samples"]
         assert "pause in the {Room}" in intents["PauseInRoomIntent"]["samples"]
         assert not any(s.startswith(("stop", "pause")) for s in intents["PlayInRoomIntent"]["samples"])
+
+
+
+# -- second review pass (2 Dec 2026) ---------------------------------------------------------
+class HeldExecutor:
+    """Collects jobs without running them: plays stuck waiting for a throttled MA."""
+    def __init__(self):
+        self.jobs = []
+
+    def submit(self, fn):
+        self.jobs.append(fn)
+
+
+@pytest.mark.parametrize("intent,attr", [
+    ("AMAZON.ResumeIntent", "resumed"), ("AMAZON.PauseIntent", "paused"),
+    ("AMAZON.StopIntent", "stopped"),
+])
+def test_plain_controls_run_after_the_reply(intent, attr):
+    held = HeldExecutor()
+    ma = RealPlayersMA(REAL_RESULTS, REAL_LIBRARY)
+    router = AlexaSkillRouter(settings(default_player_id="Kitchen"), ma,
+                              executor=HeldExecutor(), control_executor=held)
+    response = router.handle(request(intent))
+    assert getattr(ma, attr) == []          # MA not called before the reply
+    assert "outputSpeech" not in response["response"]
+    held.jobs[0]()
+    assert getattr(ma, attr) == ["Kitchen"]
+
+
+def test_a_stop_is_not_queued_behind_stuck_plays():
+    plays = HeldExecutor()
+    ma = RealPlayersMA(REAL_RESULTS, REAL_LIBRARY)
+    router = AlexaSkillRouter(settings(default_player_id="Office", device_map=PAIRED), ma,
+                              executor=plays, control_executor=NowExecutor())
+    router.handle(request("PlayMusicIntent", "heat waves in the kitchen", device="dev-office"))
+    router.handle(request("PlayMusicIntent", "glass animals in the kitchen", device="dev-office"))
+    router.handle(room_intent("StopInRoomIntent", "kitchen", "dev-office"))
+    assert len(plays.jobs) == 2 and ma.played == []   # both plays still waiting
+    assert ma.stopped == ["Kitchen"]                  # the stop went through anyway
+
+
+def test_play_on_another_rooms_echo_is_confirmed_aloud():
+    router, ma = make_real(default_player_id="Office", device_map=PAIRED)
+    response = router.handle(request("PlayMusicIntent", "heat waves in the kitchen", device="dev-office"))
+    assert ma.played == [("Kitchen", "sp://track/heat", False)]
+    assert response["response"]["outputSpeech"]["text"] == "Playing Heat Waves by Glass Animals on Kitchen."
+
+
+def test_random_album_in_another_room_is_confirmed_aloud():
+    router, ma = make_real(default_player_id="Office", device_map=PAIRED)
+    response = router.handle(request("PlayMusicIntent", "something in the kitchen", device="dev-office"))
+    assert ma.played == [("Kitchen", "library://album/42", False)]
+    assert response["response"]["outputSpeech"]["text"].startswith("Playing a random album on Kitchen")
+
+
+def test_play_on_this_echo_stays_silent():
+    router, ma = make_real(default_player_id="Office", device_map=PAIRED)
+    for body in (request("PlayMusicIntent", "heat waves", device="dev-office"),
+                 request("PlayMusicIntent", "heat waves in the kitchen", device="dev-kitchen")):
+        assert "outputSpeech" not in router.handle(body)["response"]

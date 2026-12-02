@@ -81,12 +81,18 @@ class AlexaSkillRouter:
         settings: Settings,
         ma: MusicAssistantClient,
         executor: ThreadPoolExecutor | None = None,
+        control_executor: ThreadPoolExecutor | None = None,
     ) -> None:
         self._settings = settings
         self._ma = ma
         # Alexa waits about 8 s for an answer; starting playback on an Echo can take
-        # longer, so play_media runs after the reply has been sent.
+        # longer (MA resumed the Kitchen Echo in ~6 s, more when Amazon throttles), so MA
+        # calls run after the reply has been sent. Controls get their own pool, so a stop is
+        # never queued behind plays that may each wait up to 90 s for MA.
         self._executor = executor or ThreadPoolExecutor(max_workers=2, thread_name_prefix="play")
+        self._control_executor = control_executor or executor or ThreadPoolExecutor(
+            max_workers=2, thread_name_prefix="control"
+        )
 
     def handle(self, body: dict[str, Any]) -> dict[str, Any]:
         request = body.get("request") or {}
@@ -135,7 +141,7 @@ class AlexaSkillRouter:
                 return empty_response()
             if intent_name in CONTROL_INTENTS:
                 command, spoken = CONTROL_INTENTS[intent_name]
-                getattr(self._ma, command)(active_player_id)
+                self._send_control(command, active_player_id)
                 if self._is_alexa_player(active_player_id):
                     # MA relays the command to the Echo by voice; do not talk over it.
                     return with_session_attributes(empty_response(), session_attributes)
@@ -209,7 +215,9 @@ class AlexaSkillRouter:
         """False only inside an open conversation (a follow-up to "Ready..." or a question)."""
         return (body.get("session") or {}).get("new", True) is not False
 
-    def _run_later(self, done: str, failed: str, func: Any, *args: Any, **kwargs: Any) -> None:
+    def _run_later(
+        self, done: str, failed: str, func: Any, *args: Any, executor: Any = None, **kwargs: Any
+    ) -> None:
         """Run an MA call after the reply has been sent (Echos can take longer than Alexa waits)."""
         def run() -> None:
             try:
@@ -218,7 +226,7 @@ class AlexaSkillRouter:
             except Exception:
                 logger.exception("%s", failed)
 
-        self._executor.submit(run)
+        (executor or self._executor).submit(run)
 
     def _start_playback(self, player_id: str, uri: str, radio_mode: bool) -> None:
         self._run_later(
@@ -278,7 +286,7 @@ class AlexaSkillRouter:
 
         # Checked after the room, so "something in the way" (a song) is searched, not vague.
         if media_type is None and normalize(query) in VAGUE_QUERIES:
-            return self._play_random_album(player_id, player_name, room, session_attributes)
+            return self._play_random_album(body, player_id, player_name, room, session_attributes)
 
         search_types = [media_type] if media_type else None
         prefetched = None
@@ -330,7 +338,7 @@ class AlexaSkillRouter:
         self._start_playback(player_id, uri, radio_mode)
         session_attributes["active_player_id"] = player_id
 
-        if self._is_alexa_player(player_id):
+        if self._stay_quiet(body, player_id, room):
             # MA is about to send this Echo its own command; stay silent so it is not talked over.
             return with_session_attributes(empty_response(), session_attributes)
         if room:
@@ -341,6 +349,7 @@ class AlexaSkillRouter:
 
     def _play_random_album(
         self,
+        body: dict[str, Any],
         player_id: str,
         player_name: str,
         room: str | None,
@@ -356,7 +365,7 @@ class AlexaSkillRouter:
         logger.info("Vague request on %s -> random album %s (%s)", player_id, album["uri"], label)
         self._start_playback(player_id, album["uri"], False)
         session_attributes["active_player_id"] = player_id
-        if self._is_alexa_player(player_id):
+        if self._stay_quiet(body, player_id, room):
             return with_session_attributes(empty_response(), session_attributes)
         where = f" on {player_name}" if room else ""
         return with_session_attributes(
@@ -384,14 +393,9 @@ class AlexaSkillRouter:
             aliases=self._settings.player_aliases,
         )
         logger.info("%s in room %r -> %s", command, room, player_id)
-        self._run_later(
-            f"{command} sent to {player_id}",
-            f"{command} failed on {player_id}",
-            getattr(self._ma, command),
-            player_id,
-        )
+        self._send_control(command, player_id)
         session_attributes["active_player_id"] = player_id
-        if self._is_alexa_player(player_id) and player_id == self._own_player(body):
+        if self._stay_quiet(body, player_id, room):
             # MA relays the command to this same Echo by voice; do not talk over it.
             return with_session_attributes(empty_response(), session_attributes)
         # Another room (or a player MA does not reach by voice): say what was done.
@@ -402,3 +406,26 @@ class AlexaSkillRouter:
     def _own_player(self, body: dict[str, Any]) -> str | None:
         """The MA player paired with the Echo that heard the request, if it is paired."""
         return self._settings.device_map.get(get_device_id(body) or "")
+
+    def _stay_quiet(self, body: dict[str, Any], player_id: str, room: str | None) -> bool:
+        """True when MA's voice hand-off goes to the Echo that is about to answer.
+
+        That is an Alexa-provider player which is this Echo, or, for an unpaired Echo, the
+        default player when no room was named. Another room's Echo gets a spoken confirmation.
+        """
+        if not self._is_alexa_player(player_id):
+            return False
+        own = self._own_player(body)
+        if own is None:
+            return not room
+        return player_id == own
+
+    def _send_control(self, command: str, player_id: str) -> None:
+        """A playback command, after the reply, on the control pool (never behind slow plays)."""
+        self._run_later(
+            f"{command} sent to {player_id}",
+            f"{command} failed on {player_id}",
+            getattr(self._ma, command),
+            player_id,
+            executor=self._control_executor,
+        )
