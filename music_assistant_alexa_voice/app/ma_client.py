@@ -296,8 +296,13 @@ class MusicAssistantClient:
         *,
         default_player_id: str,
         aliases: dict[str, str],
+        whole_words: bool = False,
     ) -> tuple[str, str]:
-        """Return (player_id, display_name)."""
+        """Return (player_id, display_name).
+
+        whole_words: a partial match must consist of whole words of the player's name. Used for
+        rooms guessed from inside a query, so "do" never matches "Living room Dot".
+        """
         if not room:
             players = self.list_players()
             for player in players:
@@ -324,8 +329,9 @@ class MusicAssistantClient:
             player_id = normalize(str(player.get("player_id") or ""))
             if key and key in (display, player_id):
                 rank = 0
-            elif key and (key in display or key in player_id
-                          or all(word in display.split() for word in key.split())):
+            elif key and all(word in display.split() for word in key.split()):
+                rank = 1
+            elif key and not whole_words and (key in display or key in player_id):
                 rank = 1
             else:
                 continue
@@ -340,6 +346,25 @@ class MusicAssistantClient:
             return player_id, player.get("display_name") or player.get("name") or player_id
 
         raise MusicAssistantError(f"No Music Assistant player matched '{room}'")
+
+    @staticmethod
+    def has_known_title(
+        search_result: dict[str, Any], query: str, media_type: str | None = None
+    ) -> bool:
+        """True if something is named exactly `query` and is either in the user's library or a
+        well-known song.
+
+        Decides whether "dancing in the kitchen" is a title or a room. Strangers' playlists and
+        obscure albums named "jazz in the kitchen" do not count, so a real room request wins.
+        """
+        wanted = normalize(query)
+        for mtype in ((media_type,) if media_type else ALL_MEDIA_TYPES):
+            for item in search_result.get(RESULT_KEYS[mtype]) or []:
+                if not isinstance(item, dict) or normalize(item.get("name") or "") != wanted:
+                    continue
+                if in_library(item) or (mtype == "track" and _popularity(item) >= POPULAR_TRACK):
+                    return True
+        return False
 
     def pick_media(
         self,

@@ -53,6 +53,14 @@ VAGUE_QUERIES = {
     "surprise me", "something else", "some tunes", "tunes",
 }
 
+# Said inside an open conversation ("Ready..." -> "cancel"), these only end it: the music
+# already playing is left alone. "Ask jarvis to stop" (a new session) still stops playback.
+END_CONVERSATION_INTENTS = {"AMAZON.StopIntent", "AMAZON.CancelIntent"}
+
+# Rooms guessed from inside a query that are never a room on their own: "elephant in the room"
+# is a song, not a request for the Living room Dot.
+IMPLICIT_ROOM_IGNORED = {"room"}
+
 # Players whose MA provider plays through Alexa itself. Starting playback on one
 # makes MA send the Echo its own "ask music assistant to play audio" command, so
 # this skill must not talk over it.
@@ -115,6 +123,8 @@ class AlexaSkillRouter:
                 )
             if intent_name == "PlayInRoomIntent":
                 return self._play_in_room(body, session_attributes, active_player_id)
+            if intent_name in END_CONVERSATION_INTENTS and not self._is_new_session(body):
+                return empty_response()
             if intent_name in CONTROL_INTENTS:
                 command, spoken = CONTROL_INTENTS[intent_name]
                 getattr(self._ma, command)(active_player_id)
@@ -185,15 +195,28 @@ class AlexaSkillRouter:
         provider = str(player.get("provider") or "")
         return provider.startswith(ALEXA_PROVIDER_PREFIX)
 
-    def _start_playback(self, player_id: str, uri: str, radio_mode: bool) -> None:
+    @staticmethod
+    def _is_new_session(body: dict[str, Any]) -> bool:
+        """False only inside an open conversation (a follow-up to "Ready..." or a question)."""
+        return (body.get("session") or {}).get("new", True) is not False
+
+    def _run_later(self, done: str, failed: str, func: Any, *args: Any, **kwargs: Any) -> None:
+        """Run an MA call after the reply has been sent (Echos can take longer than Alexa waits)."""
         def run() -> None:
             try:
-                self._ma.play_media(player_id, uri, radio_mode=radio_mode)
-                logger.info("Started %s on %s", uri, player_id)
+                func(*args, **kwargs)
+                logger.info("%s", done)
             except Exception:
-                logger.exception("play_media failed for %s on %s", uri, player_id)
+                logger.exception("%s", failed)
 
         self._executor.submit(run)
+
+    def _start_playback(self, player_id: str, uri: str, radio_mode: bool) -> None:
+        self._run_later(
+            f"Started {uri} on {player_id}",
+            f"play_media failed for {uri} on {player_id}",
+            self._ma.play_media, player_id, uri, radio_mode=radio_mode,
+        )
 
     def _play_music(
         self,
@@ -211,6 +234,7 @@ class AlexaSkillRouter:
             )
 
         player_id = player_name = None
+        whole_phrase = None  # set when the room was guessed from inside the query
         if room:
             player_id, player_name = self._ma.resolve_player(
                 room,
@@ -221,15 +245,19 @@ class AlexaSkillRouter:
             # "love in the dark in the kitchen": try the last "in"/"on" first and use the first
             # split whose room is a real player; otherwise the whole phrase is the query.
             for head, candidate in room_splits(query):
+                if normalize(candidate) in IMPLICIT_ROOM_IGNORED:
+                    continue
                 try:
                     player_id, player_name = self._ma.resolve_player(
                         candidate,
                         default_player_id=active_player_id,
                         aliases=self._settings.player_aliases,
+                        whole_words=True,
                     )
                 except MusicAssistantError:
                     logger.info("Room %r matches no player", candidate)
                     continue
+                whole_phrase = query
                 query, room = head, candidate
                 break
         if player_id is None:
@@ -243,18 +271,35 @@ class AlexaSkillRouter:
         if media_type is None and normalize(query) in VAGUE_QUERIES:
             return self._play_random_album(player_id, player_name, room, session_attributes)
 
-        by_artist = None
         search_types = [media_type] if media_type else None
+        prefetched = None
+        if whole_phrase is not None:
+            # "dancing in the kitchen" may be a song rather than a room: if the whole phrase is a
+            # title from the library or a well-known song, play that on the default player.
+            whole = self._search(whole_phrase, search_types)
+            if self._ma.has_known_title(whole, whole_phrase, media_type):
+                logger.info("%r is a known title; not a request for room %r", whole_phrase, room)
+                query, room, prefetched = whole_phrase, None, whole
+                player_id, player_name = self._ma.resolve_player(
+                    None,
+                    default_player_id=active_player_id,
+                    aliases=self._settings.player_aliases,
+                )
+
+        by_artist = None
         if media_type in (None, "track", "album"):
             title, by_artist = split_by_artist(query)
             if by_artist:
                 query = title
                 search_types = [media_type] if media_type else ["track", "album"]
+                prefetched = None
 
         if room:
             logger.info("Room %r -> %s", room, player_id)
         try:
-            search_result = self._search(query, search_types)
+            search_result = (
+                prefetched if prefetched is not None else self._search(query, search_types)
+            )
             uri, label, radio_mode = self._ma.pick_media(
                 search_result,
                 query,
@@ -328,8 +373,13 @@ class AlexaSkillRouter:
             aliases=self._settings.player_aliases,
         )
         logger.info("Resume in room %r -> %s", room, player_id)
-        self._ma.play(player_id)
+        self._run_later(
+            f"Resumed {player_id}", f"Resume failed on {player_id}", self._ma.play, player_id
+        )
         session_attributes["active_player_id"] = player_id
+        if self._is_alexa_player(player_id):
+            # MA relays the resume to the Echo by voice; do not talk over it.
+            return with_session_attributes(empty_response(), session_attributes)
         return with_session_attributes(
             speech_response(f"Playing on {player_name}."),
             session_attributes,
