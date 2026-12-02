@@ -11,6 +11,7 @@ from app.ma_client import (
     MusicAssistantClient,
     MusicAssistantError,
     NoArtistMatch,
+    NothingFound,
     merge_results,
     normalize,
 )
@@ -155,6 +156,13 @@ class AlexaSkillRouter:
                 )
             if intent_name == "AMAZON.FallbackIntent":
                 return speech_response("Sorry, I didn't catch that. Try asking me to play something.")
+        except NothingFound as exc:
+            logger.warning("Intent %s found nothing: %s", intent_name, exc)
+            what = get_slot_value(body, "Query") or "that"
+            return with_session_attributes(
+                speech_response(f"I couldn't find {what} just now. Try again in a moment."),
+                session_attributes,
+            )
         except MusicAssistantError as exc:
             logger.warning("Intent %s failed: %s", intent_name, exc)
             return with_session_attributes(

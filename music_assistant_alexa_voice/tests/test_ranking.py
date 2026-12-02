@@ -59,11 +59,23 @@ def test_typed_request_only_considers_that_type():
 
 
 def test_loose_match_keeps_upstream_order():
+    # Partial name matches only: upstream's order (track before artist) decides.
+    result = {
+        "tracks": [item("Love Songs Remastered", "spotify://track/x", "A")],
+        "artists": [item("Love Songs Band", "spotify://artist/y")],
+    }
+    assert pick(result, "love songs")[0] == "spotify://track/x"
+
+
+def test_no_match_at_all_is_nothing_found():
+    # Changed 2 Dec 2026: a result that shares nothing with the request is never played.
+    from app.ma_client import NothingFound
     result = {
         "tracks": [item("Something Else", "spotify://track/x", "A")],
         "artists": [item("Another", "spotify://artist/y")],
     }
-    assert pick(result, "nothing matches")[0] == "spotify://track/x"
+    with pytest.raises(NothingFound):
+        pick(result, "nothing matches")
 
 
 def test_by_artist_prefers_that_artists_item():

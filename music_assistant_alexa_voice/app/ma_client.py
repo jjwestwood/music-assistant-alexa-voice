@@ -20,6 +20,10 @@ class MusicAssistantError(Exception):
     """Raised when Music Assistant returns an error response."""
 
 
+class NothingFound(MusicAssistantError):
+    """Nothing found shares the requested name or is by an artist of that name."""
+
+
 class NoArtistMatch(MusicAssistantError):
     """No result is by the artist named after "by"; the "by" is part of the title."""
 
@@ -51,6 +55,9 @@ POPULAR_TRACK = 50
 MIN_PARTIAL_NAME = 4
 # Starting playback on an Echo or a group can take well over the default timeout.
 PLAY_MEDIA_TIMEOUT = 90.0
+# Controls on an Echo go through Amazon; when Amazon throttles, MA retries for up to a minute
+# (a stop took 63 s on 2 Dec 2026). Wait as long, so the log shows the real outcome.
+CONTROL_TIMEOUT = 90.0
 # How long the player list is reused within one request and its background playback.
 PLAYERS_CACHE_SECONDS = 5.0
 
@@ -98,6 +105,14 @@ def _match_level(item: dict[str, Any], wanted: str, by_artist: str | None) -> fl
     if by_artist and by_artist in _artist_names(item):
         level += 1
     return level
+
+
+def _by_named_artist(item: dict[str, Any], mtype: str, wanted: str) -> bool:
+    """True when the request names this item's artist ("glass animals" -> one of their tracks)."""
+    return any(
+        name == wanted or SequenceMatcher(None, name, wanted).ratio() >= FUZZY_RATIO
+        for name in _credited_artists(item, mtype)
+    )
 
 
 def _popularity(item: dict[str, Any]) -> int:
@@ -276,19 +291,19 @@ class MusicAssistantClient:
         self.command("player_queues/play_media", args, timeout=PLAY_MEDIA_TIMEOUT)
 
     def pause(self, queue_id: str) -> None:
-        self.command("player_queues/pause", {"queue_id": queue_id})
+        self.command("player_queues/pause", {"queue_id": queue_id}, timeout=CONTROL_TIMEOUT)
 
     def play(self, queue_id: str) -> None:
-        self.command("player_queues/play", {"queue_id": queue_id})
+        self.command("player_queues/play", {"queue_id": queue_id}, timeout=CONTROL_TIMEOUT)
 
     def stop(self, queue_id: str) -> None:
-        self.command("player_queues/stop", {"queue_id": queue_id})
+        self.command("player_queues/stop", {"queue_id": queue_id}, timeout=CONTROL_TIMEOUT)
 
     def next_track(self, queue_id: str) -> None:
-        self.command("player_queues/next", {"queue_id": queue_id})
+        self.command("player_queues/next", {"queue_id": queue_id}, timeout=CONTROL_TIMEOUT)
 
     def previous_track(self, queue_id: str) -> None:
-        self.command("player_queues/previous", {"queue_id": queue_id})
+        self.command("player_queues/previous", {"queue_id": queue_id}, timeout=CONTROL_TIMEOUT)
 
     def resolve_player(
         self,
@@ -391,6 +406,11 @@ class MusicAssistantClient:
                 if not isinstance(item, dict) or not item.get("uri"):
                     continue
                 level = _match_level(item, wanted, artist)
+                if level == 0 and not _by_named_artist(item, mtype, wanted):
+                    # Shares nothing with the request: never worth playing. When MA's Spotify
+                    # search times out, such leftovers (a BBC programme for "heat waves") are all
+                    # that come back.
+                    continue
                 score = level + (LIBRARY_BONUS if level >= 1.5 and in_library(item) else 0)
                 candidates.append((item, mtype, index, level, score))
 
@@ -439,7 +459,7 @@ class MusicAssistantClient:
                 best = (key, item, mtype, level)
 
         if best is None:
-            raise MusicAssistantError("No playable results found for that request")
+            raise NothingFound(f"nothing found matching {query!r}")
         _, item, mtype, _ = best
         label = item.get("name") or item["uri"]
         if mtype in ("track", "album"):

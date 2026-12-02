@@ -595,3 +595,40 @@ def test_play_on_this_echo_stays_silent():
     for body in (request("PlayMusicIntent", "heat waves", device="dev-office"),
                  request("PlayMusicIntent", "heat waves in the kitchen", device="dev-kitchen")):
         assert "outputSpeech" not in router.handle(body)["response"]
+
+
+# -- 2 Dec 2026 17:16: MA's Spotify search timed out and "heat waves in the kitchen" played a
+# BBC Sounds programme that shares nothing with the request ----------------------------------
+def test_leftover_results_with_no_name_match_are_never_played():
+    router, ma = make_real()
+    ma.results["heat waves"] = {"tracks": [
+        {"name": "Farmwatch • Farm to Fork (26/07/26)", "uri": "bbc_sounds://track/p0p0gmjg",
+         "artists": [{"name": "BBC Radio 4"}]}]}
+    response = router.handle(request("PlayMusicIntent", "heat waves"))
+    assert ma.played == []
+    assert response["response"]["outputSpeech"]["text"] == (
+        "I couldn't find heat waves just now. Try again in a moment.")
+
+
+def test_a_track_by_the_named_artist_still_plays_without_a_name_match():
+    router, ma = make_real()
+    ma.results["tame impala"] = {"tracks": [song("Elephant", "Tame Impala", "sp://track/elephant")]}
+    router.handle(request("PlayMusicIntent", "tame impala"))
+    assert ma.played == [("Jonathan's Echo Studio", "sp://track/elephant", False)]
+
+
+def test_controls_wait_as_long_as_plays_for_music_assistant():
+    from app import ma_client as mc
+
+    class Recorder(MusicAssistantClient):
+        def __init__(self):
+            self.timeouts = {}
+
+        def command(self, name, args=None, *, timeout=None):
+            self.timeouts[name] = timeout
+
+    rec = Recorder()
+    for method in ("pause", "play", "stop", "next_track", "previous_track"):
+        getattr(rec, method)("Kitchen")
+    assert set(rec.timeouts.values()) == {mc.CONTROL_TIMEOUT}
+    assert mc.CONTROL_TIMEOUT >= 90
