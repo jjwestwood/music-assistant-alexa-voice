@@ -63,7 +63,7 @@ ROOM_INTENTS = {
 }
 
 # Said inside an open conversation ("Ready..." -> "cancel"), these only end it: the music
-# already playing is left alone. "Ask jarvis to stop" (a new session) still stops playback.
+# already playing is left alone. "Ask <skill> to stop" (a new session) still stops playback.
 END_CONVERSATION_INTENTS = {"AMAZON.StopIntent", "AMAZON.CancelIntent"}
 
 # Rooms guessed from inside a query that are never a room on their own: "elephant in the room"
@@ -87,7 +87,7 @@ class AlexaSkillRouter:
         self._settings = settings
         self._ma = ma
         # Alexa waits about 8 s for an answer; starting playback on an Echo can take
-        # longer (MA resumed the Kitchen Echo in ~6 s, more when Amazon throttles), so MA
+        # longer (resuming an Echo can take ~6 s, more when Amazon throttles), so MA
         # calls run after the reply has been sent. Controls get their own pool, so a stop is
         # never queued behind plays that may each wait up to 90 s for MA.
         self._executor = executor or ThreadPoolExecutor(max_workers=2, thread_name_prefix="play")

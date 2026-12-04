@@ -141,9 +141,9 @@ docker-compose.yml                 Standalone Docker option
 
 An exact name match wins, and is taken as the broadest thing with that name: artist, then album, then track,
 then playlist ("play glass animals" plays the artist, "play heat waves" the song rather than a stranger's
-playlist of that name). Names that differ by a misheard letter ("jon"/"john") count as a near match. Items in
-your Music Assistant library get a bonus, so your own "Slipknot Jon" playlist beats someone else's exact
-"Slipknot John"; the library is searched on the longest word of the request. Partial name matches keep Music
+playlist of that name). Names that differ by a misheard letter ("kate"/"cate") count as a near match. Items in
+your Music Assistant library get a bonus, so your own "Slipknot Kate" playlist beats someone else's exact
+"Slipknot Cate"; the library is searched on the longest word of the request. Partial name matches keep Music
 Assistant's order (track, album, playlist, artist). A result that shares nothing with the request is never played
 unless the request names its artist ("play tame impala" may pick one of their tracks): when Music Assistant's
 Spotify search times out, such leftovers are all that come back, so Alexa says "I couldn't find X just now. Try

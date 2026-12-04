@@ -9,7 +9,7 @@ from app.ma_client import MusicAssistantClient, MusicAssistantError
 from app.skill.router import AlexaSkillRouter
 
 PLAYERS = [
-    {"player_id": "echo-studio", "name": "Jonathan's Echo Studio", "provider": "alexa--abc"},
+    {"player_id": "echo-studio", "name": "Bedroom Echo Studio", "provider": "alexa--abc"},
     {"player_id": "kitchen", "name": "Kitchen", "provider": "alexa--abc"},
     {"player_id": "sonos", "name": "Lounge Sonos", "provider": "sonos--1"},
     {"player_id": "upf877", "name": "[TV] Living room", "provider": "chromecast"},
@@ -80,12 +80,12 @@ RESULTS = {
 
 
 LIBRARY = {
-    "slipknot John": {"playlists": [{"name": "Slipknot Jon", "uri": "library://playlist/313",
+    "slipknot Cate": {"playlists": [{"name": "Slipknot Kate", "uri": "library://playlist/313",
                                      "provider": "library"}]},
 }
-RESULTS["slipknot John"] = {"playlists": [
-    {"name": "Slipknot John", "uri": "sp://playlist/stranger", "provider": "spotify"},
-    {"name": "Slipknot Jon", "uri": "sp://playlist/catalogue-copy", "provider": "spotify"},
+RESULTS["slipknot Cate"] = {"playlists": [
+    {"name": "Slipknot Cate", "uri": "sp://playlist/stranger", "provider": "spotify"},
+    {"name": "Slipknot Kate", "uri": "sp://playlist/catalogue-copy", "provider": "spotify"},
 ]}
 
 
@@ -167,10 +167,10 @@ def test_controls_use_the_mapped_player():
 
 
 def test_own_library_playlist_beats_a_strangers_exact_match():
-    # Alexa heard "slipknot John"; the playlist in the library is "Slipknot Jon".
+    # Alexa heard "slipknot Cate"; the playlist in the library is "Slipknot Kate".
     router, ma = make()
-    router.handle(request("PlayMusicIntent", "slipknot John"))
-    assert ma.library_queries == ["slipknot John"]
+    router.handle(request("PlayMusicIntent", "slipknot Cate"))
+    assert ma.library_queries == ["slipknot Cate"]
     assert ma.played == [("echo-studio", "library://playlist/313", False)]
 
 
@@ -221,7 +221,7 @@ def test_typed_intent_is_never_vague():
 
 
 
-# -- regressions from the 2026-11-30 review ---------------------------------------------------
+# -- regressions from review ---------------------------------------------------------------
 
 def test_something_in_the_way_is_a_song_not_a_vague_request():
     router, ma = make()
@@ -287,17 +287,17 @@ def test_launch_survives_music_assistant_errors():
 def test_launch_names_the_player():
     router, ma = make()
     text = router.handle({"request": {"type": "LaunchRequest"}})["response"]["outputSpeech"]["text"]
-    assert text == "Ready. Ask me to play something on Jonathan's Echo Studio."
+    assert text == "Ready. Ask me to play something on Bedroom Echo Studio."
 
 
-# -- rooms guessed from inside a query (review 2 Dec 2026) ---------------------------------
-# The real player names on jarvis, so word matching is tested against what Alexa will meet.
+# -- rooms guessed from inside a query --------------------------------------------------
+# Realistic player names (four Echos and a soundbar), so word matching meets real-world names.
 REAL_PLAYERS = [
-    {"player_id": "Jonathan's Echo Studio", "name": "Jonathan's Echo Studio", "provider": "alexa"},
+    {"player_id": "Bedroom Echo Studio", "name": "Bedroom Echo Studio", "provider": "alexa"},
     {"player_id": "Kitchen", "name": "Kitchen", "provider": "alexa"},
     {"player_id": "Office", "name": "Office", "provider": "alexa"},
     {"player_id": "Living room Dot", "name": "Living room Dot", "provider": "alexa"},
-    {"player_id": "Jonathan's Samsung Soundbar Q950A", "name": "Jonathan's Samsung Soundbar Q950A",
+    {"player_id": "Lounge Soundbar Q950A", "name": "Lounge Soundbar Q950A",
      "provider": "alexa"},
     {"player_id": "up102b411fa5a0", "name": "Samsung Soundbar Q950A", "provider": "universal_player"},
     {"player_id": "upf877b897bb68", "name": "[TV] Living room", "provider": "universal_player",
@@ -356,7 +356,7 @@ REAL_LIBRARY = {
 
 def make_real(**kw):
     ma = RealPlayersMA(REAL_RESULTS, REAL_LIBRARY)
-    base = dict(default_player_id="Jonathan's Echo Studio")
+    base = dict(default_player_id="Bedroom Echo Studio")
     base.update(kw)
     return AlexaSkillRouter(settings(**base), ma, executor=NowExecutor()), ma
 
@@ -364,19 +364,19 @@ def make_real(**kw):
 def test_room_is_not_guessed_from_the_word_room():
     router, ma = make_real()
     router.handle(request("PlayMusicIntent", "elephant in the room"))
-    assert ma.played == [("Jonathan's Echo Studio", "sp://track/eitr", False)]
+    assert ma.played == [("Bedroom Echo Studio", "sp://track/eitr", False)]
 
 
 def test_guessed_room_must_be_whole_words_of_a_player_name():
     router, ma = make_real()
     router.handle(request("PlayMusicIntent", "hello in the do"))   # "do" is inside "Dot"
-    assert ma.played == [("Jonathan's Echo Studio", "sp://track/hitd", False)]
+    assert ma.played == [("Bedroom Echo Studio", "sp://track/hitd", False)]
 
 
 def test_known_song_title_beats_a_guessed_room():
     router, ma = make_real()
     router.handle(request("PlayMusicIntent", "dancing in the kitchen"))
-    assert ma.played == [("Jonathan's Echo Studio", "sp://track/ditk", False)]
+    assert ma.played == [("Bedroom Echo Studio", "sp://track/ditk", False)]
 
 
 def test_strangers_playlist_or_obscure_album_does_not_beat_a_room():
@@ -390,7 +390,7 @@ def test_library_title_beats_a_guessed_room():
     ma.library["supper in the kitchen"] = REAL_LIBRARY["kitchen"]
     ma.results["supper in the kitchen"] = {}
     router.handle(request("PlayMusicIntent", "supper in the kitchen"))
-    assert ma.played == [("Jonathan's Echo Studio", "library://album/7", False)]
+    assert ma.played == [("Bedroom Echo Studio", "library://album/7", False)]
 
 
 def test_real_room_requests_still_work():
@@ -400,7 +400,7 @@ def test_real_room_requests_still_work():
     router.handle(request("PlayMusicIntent", "hello on the soundbar"))
     router.handle(request("PlayMusicIntent", "hello in the office"))
     assert [p[0] for p in ma.played] == [
-        "Kitchen", "Living room Dot", "Jonathan's Samsung Soundbar Q950A", "Office"]
+        "Kitchen", "Living room Dot", "Lounge Soundbar Q950A", "Office"]
 
 
 def test_explicit_room_slot_still_allows_partial_names():
@@ -408,7 +408,7 @@ def test_explicit_room_slot_still_allows_partial_names():
     body = request("PlayInRoomIntent")
     body["request"]["intent"]["slots"] = {"Room": {"name": "Room", "value": "studio"}}
     router.handle(body)
-    assert ma.resumed == ["Jonathan's Echo Studio"]
+    assert ma.resumed == ["Bedroom Echo Studio"]
 
 
 # -- "play in the <room>" and ending a conversation -------------------------------------------
@@ -455,12 +455,12 @@ def test_cancel_inside_a_conversation_leaves_the_music_alone(intent):
 
 
 @pytest.mark.parametrize("intent", ["AMAZON.CancelIntent", "AMAZON.StopIntent"])
-def test_ask_jarvis_to_stop_still_stops(intent):
+def test_ask_skill_to_stop_still_stops(intent):
     router, ma = make_real()
     body = request(intent)
     body["session"] = {"new": True}
     router.handle(body)
-    assert ma.stopped == ["Jonathan's Echo Studio"]
+    assert ma.stopped == ["Bedroom Echo Studio"]
 
 
 @pytest.mark.parametrize("phrase", ["music in the kitchen", "music in kitchen"])
@@ -473,8 +473,8 @@ def test_play_music_in_a_room_plays_a_random_album_there(phrase):
     assert "outputSpeech" not in response["response"]
 
 
-# -- "stop / pause in the <room>" (2 Dec 2026: "ask jarvis to stop in the kitchen" from the Office
-# matched PlayInRoomIntent and resumed the Kitchen instead) -------------------------------------
+# -- "stop / pause in the <room>" ("stop in the kitchen" said to another Echo once matched
+# PlayInRoomIntent and resumed the Kitchen instead) -----------------------------------------------
 PAIRED = {"dev-office": "Office", "dev-kitchen": "Kitchen"}
 
 
@@ -513,10 +513,10 @@ def test_play_in_another_room_is_confirmed_aloud():
 
 def test_stop_in_room_uses_aliases_and_partial_names():
     router, ma = make_real(default_player_id="Office", device_map=PAIRED,
-                           player_aliases={"bedroom": "Jonathan's Echo Studio"})
+                           player_aliases={"bedroom": "Bedroom Echo Studio"})
     router.handle(room_intent("StopInRoomIntent", "bedroom", "dev-office"))
     router.handle(room_intent("StopInRoomIntent", "living room", "dev-office"))
-    assert ma.stopped == ["Jonathan's Echo Studio", "Living room Dot"]
+    assert ma.stopped == ["Bedroom Echo Studio", "Living room Dot"]
 
 
 def test_stop_in_room_without_a_room_asks_which():
@@ -538,7 +538,7 @@ def test_models_have_the_room_controls():
 
 
 
-# -- second review pass (2 Dec 2026) ---------------------------------------------------------
+# -- second review pass ---------------------------------------------------------------------
 class HeldExecutor:
     """Collects jobs without running them: plays stuck waiting for a throttled MA."""
     def __init__(self):
@@ -597,8 +597,8 @@ def test_play_on_this_echo_stays_silent():
         assert "outputSpeech" not in router.handle(body)["response"]
 
 
-# -- 2 Dec 2026 17:16: MA's Spotify search timed out and "heat waves in the kitchen" played a
-# BBC Sounds programme that shares nothing with the request ----------------------------------
+# -- when MA's Spotify search timed out, "heat waves in the kitchen" once played a
+# radio programme that shares nothing with the request ----------------------------------
 def test_leftover_results_with_no_name_match_are_never_played():
     router, ma = make_real()
     ma.results["heat waves"] = {"tracks": [
@@ -614,7 +614,7 @@ def test_a_track_by_the_named_artist_still_plays_without_a_name_match():
     router, ma = make_real()
     ma.results["tame impala"] = {"tracks": [song("Elephant", "Tame Impala", "sp://track/elephant")]}
     router.handle(request("PlayMusicIntent", "tame impala"))
-    assert ma.played == [("Jonathan's Echo Studio", "sp://track/elephant", False)]
+    assert ma.played == [("Bedroom Echo Studio", "sp://track/elephant", False)]
 
 
 def test_controls_wait_as_long_as_plays_for_music_assistant():

@@ -68,7 +68,7 @@ def test_loose_match_keeps_upstream_order():
 
 
 def test_no_match_at_all_is_nothing_found():
-    # Changed 2 Dec 2026: a result that shares nothing with the request is never played.
+    # A result that shares nothing with the request is never played.
     from app.ma_client import NothingFound
     result = {
         "tracks": [item("Something Else", "spotify://track/x", "A")],
@@ -106,20 +106,20 @@ def test_normalize():
 
 
 def test_near_spelling_counts_as_a_name_match():
-    # Only a catalogue "Slipknot Jon" exists; Alexa heard "john".
+    # Only a catalogue "Slipknot Kate" exists; Alexa heard "cate".
     result = {
         "tracks": [item("Wait and Bleed", "spotify://track/wab", "Slipknot")],
-        "playlists": [item("Slipknot Jon", "spotify://playlist/jon")],
+        "playlists": [item("Slipknot Kate", "spotify://playlist/kate")],
     }
-    assert pick(result, "slipknot john")[0] == "spotify://playlist/jon"
+    assert pick(result, "slipknot cate")[0] == "spotify://playlist/kate"
 
 
 def test_library_near_match_beats_catalogue_exact_match():
     result = {"playlists": [
-        {"name": "Slipknot John", "uri": "spotify://playlist/stranger", "provider": "spotify"},
-        {"name": "Slipknot Jon", "uri": "library://playlist/313", "provider": "library"},
+        {"name": "Slipknot Cate", "uri": "spotify://playlist/stranger", "provider": "spotify"},
+        {"name": "Slipknot Kate", "uri": "library://playlist/313", "provider": "library"},
     ]}
-    assert pick(result, "slipknot john")[0] == "library://playlist/313"
+    assert pick(result, "slipknot cate")[0] == "library://playlist/313"
 
 
 def test_library_flag_from_provider_mappings():
@@ -148,7 +148,7 @@ def test_merge_results_keeps_order():
 
 
 def test_corroborated_song_beats_lone_album_with_same_name():
-    # Live search for "heat waves", 2026-11-30.
+    # From a live search for "heat waves".
     result = {
         "albums": [item("Heat Waves", "spotify://album/dr", "Daniel Robinson")],
         "tracks": [item("Heat Waves", "spotify://track/ga1", "Glass Animals"),
@@ -160,7 +160,7 @@ def test_corroborated_song_beats_lone_album_with_same_name():
 
 
 def test_corroborated_album_beats_lone_artist_with_same_name():
-    # Live search for "dreamland", 2026-11-30.
+    # From a live search for "dreamland".
     result = {
         "artists": [item("Dreamland", "spotify://artist/dreamland")],
         "albums": [item("Dreamland", "spotify://album/ga1", "Glass Animals"),
@@ -173,7 +173,7 @@ def test_corroborated_album_beats_lone_artist_with_same_name():
 
 
 def test_popular_song_beats_uncorroborated_artist():
-    # Live search for "duality", 2026-11-30.
+    # From a live search for "duality".
     song = item("Duality", "spotify://track/duality", "Slipknot")
     song["metadata"] = {"popularity": 74}
     result = {"artists": [item("Duality", "spotify://artist/duality"),
@@ -194,7 +194,7 @@ def test_popularity_does_not_override_corroboration():
 
 
 def test_band_beats_its_self_titled_album():
-    # Live search for "slipknot", 2026-11-30: two editions of the album "Slipknot".
+    # From a live search for "slipknot": two editions of the album "Slipknot".
     result = {
         "artists": [item("Slipknot", "spotify://artist/slipknot")],
         "albums": [item("Slipknot", "spotify://album/st", "Slipknot"),

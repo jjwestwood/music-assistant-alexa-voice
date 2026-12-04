@@ -48,10 +48,10 @@ LIBRARY_ENDPOINTS = {
     "playlist": "music/playlists/library_items",
     "track": "music/tracks/library_items",
 }
-# Names this similar count as the same name: Alexa often mishears one letter ("jon" -> "john").
+# Names this similar count as the same name: Alexa often mishears one letter ("kate" -> "cate").
 FUZZY_RATIO = 0.85
-# Something in the user's own library beats a stranger's exact match ("Slipknot Jon" in the
-# library over someone's public "Slipknot John" playlist).
+# Something in the user's own library beats a stranger's exact match ("Slipknot Kate" in the
+# library over someone's public "Slipknot Cate" playlist).
 LIBRARY_BONUS = 1.0
 # Spotify popularity (0-100, tracks only) above which a song counts as corroborated.
 POPULAR_TRACK = 50
@@ -60,7 +60,7 @@ MIN_PARTIAL_NAME = 4
 # Starting playback on an Echo or a group can take well over the default timeout.
 PLAY_MEDIA_TIMEOUT = 90.0
 # Controls on an Echo go through Amazon; when Amazon throttles, MA retries for up to a minute
-# (a stop took 63 s on 2 Dec 2026). Wait as long, so the log shows the real outcome.
+# (a stop once took 63 s). Wait as long, so the log shows the real outcome.
 CONTROL_TIMEOUT = 90.0
 # How long the player list is reused within one request and its background playback.
 PLAYERS_CACHE_SECONDS = 5.0
