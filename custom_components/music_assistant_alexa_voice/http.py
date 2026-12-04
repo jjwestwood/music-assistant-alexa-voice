@@ -8,6 +8,8 @@ import aiohttp
 from aiohttp import web
 from homeassistant.components.http import HomeAssistantView
 
+from .headers import forwarded_headers
+
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -34,8 +36,9 @@ class AlexaSkillView(HomeAssistantView):
         if not self._authorized(request):
             return web.json_response({"error": "unauthorized"}, status=401)
 
+        # The body is passed on byte for byte: the add-on checks Amazon's signature over it.
         body = await request.read()
-        headers = {"Content-Type": request.headers.get("Content-Type", "application/json")}
+        headers = forwarded_headers(request.headers)
 
         try:
             timeout = aiohttp.ClientTimeout(total=30)

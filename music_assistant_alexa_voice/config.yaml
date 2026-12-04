@@ -17,6 +17,7 @@ options:
   default_player_id: ""
   player_aliases: "{}"
   port: 5000
+  skill_verify_requests: true
   skill_id: ""
   device_map: "{}"
   debug_pages: true
@@ -27,6 +28,7 @@ schema:
   default_player_id: str
   player_aliases: str
   port: port
+  skill_verify_requests: bool
   skill_id: str
   device_map: str
   debug_pages: bool

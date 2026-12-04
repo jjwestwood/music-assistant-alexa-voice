@@ -10,6 +10,7 @@ if [ -f /data/options.json ]; then
   export DEFAULT_PLAYER_ID="$(bashio::config 'default_player_id')"
   export PLAYER_ALIASES="$(bashio::config 'player_aliases')"
   export PORT="$(bashio::config 'port')"
+  export SKILL_VERIFY_REQUESTS="$(bashio::config 'skill_verify_requests')"
   export SKILL_ID="$(bashio::config 'skill_id')"
   export DEVICE_MAP="$(bashio::config 'device_map')"
   export DEBUG_PAGES="$(bashio::config 'debug_pages')"

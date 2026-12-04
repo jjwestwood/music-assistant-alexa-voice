@@ -14,3 +14,18 @@ configuration:
   port:
     name: HTTP port
     description: Port the Alexa skill service listens on inside the container.
+  skill_verify_requests:
+    name: Verify Alexa requests
+    description: Accept only requests signed by Amazon for this skill. Turn off only while testing by hand.
+  skill_id:
+    name: Alexa skill ID
+    description: Your skill's ID (amzn1.ask.skill...). Requests for other skills are rejected. Strongly recommended.
+  device_map:
+    name: Echo to player map
+    description: JSON map of Alexa device IDs to player IDs, so "play X" plays on the Echo you spoke to. Unknown device IDs are logged.
+  debug_pages:
+    name: Show debug pages
+    description: Show the / and /players pages, which list your players without authentication.
+  artist_radio:
+    name: Artist radio
+    description: When on, an artist request plays a radio of similar artists instead of the artist's own tracks.

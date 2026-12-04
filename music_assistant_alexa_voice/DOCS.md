@@ -22,6 +22,11 @@ Voice-control [Music Assistant](https://music-assistant.io) players from Alexa.
    | **Music Assistant API token** | Create in MA → Settings → User management → API tokens |
    | **Default player ID** | Player ID from MA → Settings → Players |
    | **Player aliases** | Optional JSON map, e.g. `{"kitchen":"player-id","satellite":"other-id"}` |
+   | **Verify Alexa requests** | Default on: only requests signed by Amazon are accepted. Turn off only while testing by hand |
+   | **Alexa skill ID** | Your skill's ID (`amzn1.ask.skill...`); requests for other skills are rejected. Strongly recommended |
+   | **Echo to player map** | Optional JSON map of Alexa device IDs to player IDs, so "play X" plays on the Echo you spoke to |
+   | **Show debug pages** | Default on. Off hides `/` and `/players`, which list your players without authentication |
+   | **Artist radio** | Default off: an artist plays their own tracks. On plays a radio of similar artists |
 
 5. Start the add-on
 6. Open the add-on **Open Web UI** link to verify MA connectivity and copy player IDs (JSON also available at `players`)
