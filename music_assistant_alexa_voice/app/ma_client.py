@@ -23,6 +23,10 @@ class MusicAssistantError(Exception):
 class NothingFound(MusicAssistantError):
     """Nothing found shares the requested name or is by an artist of that name."""
 
+    def __init__(self, query: str) -> None:
+        super().__init__(f"nothing found matching {query!r}")
+        self.query = query
+
 
 class NoArtistMatch(MusicAssistantError):
     """No result is by the artist named after "by"; the "by" is part of the title."""
@@ -459,7 +463,7 @@ class MusicAssistantClient:
                 best = (key, item, mtype, level)
 
         if best is None:
-            raise NothingFound(f"nothing found matching {query!r}")
+            raise NothingFound(query)
         _, item, mtype, _ = best
         label = item.get("name") or item["uri"]
         if mtype in ("track", "album"):

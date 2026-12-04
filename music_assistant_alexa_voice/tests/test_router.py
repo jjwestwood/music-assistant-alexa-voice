@@ -632,3 +632,13 @@ def test_controls_wait_as_long_as_plays_for_music_assistant():
         getattr(rec, method)("Kitchen")
     assert set(rec.timeouts.values()) == {mc.CONTROL_TIMEOUT}
     assert mc.CONTROL_TIMEOUT >= 90
+
+
+def test_nothing_found_names_the_query_searched_not_the_room():
+    router, ma = make_real(device_map={"dev-office": "Office"})
+    ma.results["heat waves"] = {"tracks": [
+        {"name": "Farmwatch", "uri": "bbc_sounds://track/x", "artists": [{"name": "BBC Radio 4"}]}]}
+    response = router.handle(request("PlayMusicIntent", "heat waves in the kitchen", device="dev-office"))
+    assert ma.played == []
+    assert response["response"]["outputSpeech"]["text"] == (
+        "I couldn't find heat waves just now. Try again in a moment.")

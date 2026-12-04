@@ -158,9 +158,9 @@ class AlexaSkillRouter:
                 return speech_response("Sorry, I didn't catch that. Try asking me to play something.")
         except NothingFound as exc:
             logger.warning("Intent %s found nothing: %s", intent_name, exc)
-            what = get_slot_value(body, "Query") or "that"
+            # The query actually searched: "heat waves", not the slot "heat waves in the kitchen".
             return with_session_attributes(
-                speech_response(f"I couldn't find {what} just now. Try again in a moment."),
+                speech_response(f"I couldn't find {exc.query} just now. Try again in a moment."),
                 session_attributes,
             )
         except MusicAssistantError as exc:
